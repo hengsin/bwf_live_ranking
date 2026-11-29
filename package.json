@@ -13,7 +13,7 @@
     "build:desktop:prep": "npm run build && node scripts/build-desktop-server.mjs",
     "dev:desktop": "npm run build:desktop:prep && electron .",
     "build:desktop:linux": "npm run build:desktop:prep && electron-builder --linux --x64 --config electron-builder.yml",
-    "build:desktop:win": "npm run build:desktop:prep && electron-builder --win --x64 --config electron-builder.yml",
+    "build:desktop:win": "npm run build:desktop:prep && node scripts/build-desktop-win.mjs",
     "build:desktop:mac": "npm run build:desktop:prep && electron-builder --mac dmg --arm64 --config electron-builder.yml",
     "build:desktop:mac:zip": "npm run build:desktop:prep && electron-builder --mac zip --arm64 --config electron-builder.yml",
     "build:extension": "node scripts/build-extension.mjs",
