@@ -56,6 +56,8 @@ interface RankingsTableProps {
   error: string | null;
   watchlistIds: Set<string>;
   compareIds: string[];
+  isMobile?: boolean;
+  isNativeMobile?: boolean;
   onChangeMode: (mode: RankingMode) => void;
   onChangeSearch: (value: string) => void;
   onChangeCountry: (value: string) => void;
@@ -111,6 +113,8 @@ export function RankingsTable({
   error,
   watchlistIds,
   compareIds,
+  isMobile = false,
+  isNativeMobile = false,
   onChangeMode,
   onChangeSearch,
   onChangeCountry,
@@ -174,57 +178,57 @@ export function RankingsTable({
       className="bg-white border border-slate-200 rounded-xl overflow-hidden scroll-mt-20"
     >
       {/* Workspace Filter & Action Toolbar */}
-      <div className="p-4 sm:px-6 border-b border-slate-200 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        {/* Mode Segmented Control */}
-        <div
-          role="tablist"
-          aria-label="Ranking classification"
-          className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start shrink-0"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'live'}
-            onClick={() => onChangeMode('live')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
-              mode === 'live'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+      {isMobile ? (
+        <div className="p-3.5 border-b border-slate-200 space-y-2.5">
+          {/* Full-width Mode Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="Ranking classification"
+            className="grid grid-cols-3 p-1 bg-slate-100 rounded-lg"
           >
-            Live Calculated
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'world'}
-            onClick={() => onChangeMode('world')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
-              mode === 'world'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Official World
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'race'}
-            onClick={() => onChangeMode('race')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
-              mode === 'race'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            World Tour Race
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'live'}
+              onClick={() => onChangeMode('live')}
+              className={`min-h-[38px] px-2 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'live'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 active:text-slate-900'
+              }`}
+            >
+              Live
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'world'}
+              onClick={() => onChangeMode('world')}
+              className={`min-h-[38px] px-2 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'world'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 active:text-slate-900'
+              }`}
+            >
+              Official World
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'race'}
+              onClick={() => onChangeMode('race')}
+              className={`min-h-[38px] px-2 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'race'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 active:text-slate-900'
+              }`}
+            >
+              Tour Race
+            </button>
+          </div>
 
-        {/* Search, Active Filter, Nation Filter, Rows Per Page, Compare Shortcut, CSV Export */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 sm:flex-initial sm:w-56">
+          {/* Search Input (16px font prevents iOS/Android WebView auto-zoom) */}
+          <div className="relative">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
@@ -235,98 +239,250 @@ export function RankingsTable({
               onChange={(e) => onChangeSearch(e.target.value)}
               placeholder={
                 mode === 'live'
-                  ? 'Search player, nation, event...'
-                  : 'Search Top 250 player, nation...'
+                  ? 'Search player, nation, or event...'
+                  : 'Search player or nation...'
               }
               aria-label="Search player, pair, or nation"
-              className="w-full h-10 pl-9 pr-8 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+              className="w-full h-11 pl-9 pr-10 text-base bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onChangeSearch('')}
                 aria-label="Clear search query"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700"
+                className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[40px] inline-flex items-center justify-center text-slate-400 active:text-slate-700"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
 
-          {mode === 'live' && (
-            <button
-              type="button"
-              aria-pressed={onlyActive}
-              onClick={onToggleOnlyActive}
-              className={`inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
-                onlyActive
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <span>Active This Week</span>
-              <span
-                className={`font-mono tabular-nums ${
-                  onlyActive ? 'text-slate-300' : 'text-slate-400'
+          {/* Compact Filter & Sort Row */}
+          <div className="flex items-center gap-2">
+            {mode === 'live' && (
+              <button
+                type="button"
+                aria-pressed={onlyActive}
+                onClick={onToggleOnlyActive}
+                className={`inline-flex items-center gap-1 h-10 px-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                  onlyActive
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 active:bg-slate-50'
                 }`}
               >
-                ({activePlayersCount})
-              </span>
-            </button>
-          )}
+                <span>Active</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    onlyActive ? 'text-slate-300' : 'text-slate-400'
+                  }`}
+                >
+                  ({activePlayersCount})
+                </span>
+              </button>
+            )}
 
-          <select
-            value={countryFilter}
-            onChange={(e) => onChangeCountry(e.target.value)}
-            aria-label="Filter by nation"
-            className="h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
-          >
-            <option value="ALL">All Nations</option>
-            {availableCountries.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code} — {c.name} ({c.count})
-              </option>
-            ))}
-          </select>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 whitespace-nowrap shrink-0">
-            <span className="hidden sm:inline">Rows</span>
             <select
-              value={pageSize}
-              onChange={(e) => onChangePageSize(Number(e.target.value))}
-              aria-label="Rows per page"
-              className="h-10 px-2.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
+              value={countryFilter}
+              onChange={(e) => onChangeCountry(e.target.value)}
+              aria-label="Filter by nation"
+              className="flex-1 min-w-0 h-10 px-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-slate-400"
             >
-              {PAGE_SIZE_OPTIONS.map((size) => (
-                <option key={size} value={size}>
-                  {size} / page
+              <option value="ALL">All Nations</option>
+              {availableCountries.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.name} ({c.count})
                 </option>
               ))}
             </select>
-          </label>
+
+            <select
+              value={sortField}
+              onChange={(e) => onChangeSort(e.target.value as SortField)}
+              aria-label="Sort rankings by"
+              className="w-[108px] shrink-0 h-10 px-2 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-slate-400"
+            >
+              <option value="rank">Sort: Rank</option>
+              {(mode === 'live' || mode === 'world') && (
+                <option value="rankChange">Sort: Move</option>
+              )}
+              {(mode === 'live' || mode === 'world') && (
+                <option value="points">Sort: Points</option>
+              )}
+              {mode === 'live' && <option value="earnedThisWeek">Sort: Week</option>}
+              {mode === 'world' && <option value="pointsDelta">Sort: Delta</option>}
+              {mode === 'race' && <option value="seasonTitles">Sort: Titles</option>}
+              <option value="name">Sort: Name</option>
+            </select>
+          </div>
 
           {compareIds.length === 2 && (
             <button
               type="button"
               onClick={onOpenCompareView}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 text-xs font-semibold text-white bg-slate-900 active:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
             >
-              <Scale className="h-3.5 w-3.5" />
+              <Scale className="h-4 w-4" />
               <span>Compare Selected (2)</span>
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={entries.length === 0}
-            onClick={() => exportRankingsToCsv(entries, discipline, mode, weekLabel)}
-            className="inline-flex items-center gap-1.5 h-10 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Download CSV</span>
-          </button>
         </div>
-      </div>
+      ) : (
+        <div className="p-4 sm:px-6 border-b border-slate-200 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          {/* Mode Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="Ranking classification"
+            className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'live'}
+              onClick={() => onChangeMode('live')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'live'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Live Calculated
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'world'}
+              onClick={() => onChangeMode('world')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'world'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Official World
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'race'}
+              onClick={() => onChangeMode('race')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                mode === 'race'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              World Tour Race
+            </button>
+          </div>
+
+          {/* Search, Active Filter, Nation Filter, Rows Per Page, Compare Shortcut, CSV Export */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 sm:flex-initial sm:w-56">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onChangeSearch(e.target.value)}
+                placeholder={
+                  mode === 'live'
+                    ? 'Search player, nation, event...'
+                    : 'Search Top 250 player, nation...'
+                }
+                aria-label="Search player, pair, or nation"
+                className="w-full h-10 pl-9 pr-8 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onChangeSearch('')}
+                  aria-label="Clear search query"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {mode === 'live' && (
+              <button
+                type="button"
+                aria-pressed={onlyActive}
+                onClick={onToggleOnlyActive}
+                className={`inline-flex items-center gap-1.5 h-10 px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                  onlyActive
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <span>Active This Week</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    onlyActive ? 'text-slate-300' : 'text-slate-400'
+                  }`}
+                >
+                  ({activePlayersCount})
+                </span>
+              </button>
+            )}
+
+            <select
+              value={countryFilter}
+              onChange={(e) => onChangeCountry(e.target.value)}
+              aria-label="Filter by nation"
+              className="h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
+            >
+              <option value="ALL">All Nations</option>
+              {availableCountries.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.name} ({c.count})
+                </option>
+              ))}
+            </select>
+
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 whitespace-nowrap shrink-0">
+              <span className="hidden sm:inline">Rows</span>
+              <select
+                value={pageSize}
+                onChange={(e) => onChangePageSize(Number(e.target.value))}
+                aria-label="Rows per page"
+                className="h-10 px-2.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size} / page
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {compareIds.length === 2 && (
+              <button
+                type="button"
+                onClick={onOpenCompareView}
+                className="inline-flex items-center gap-1.5 h-10 px-3.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Scale className="h-3.5 w-3.5" />
+                <span>Compare Selected (2)</span>
+              </button>
+            )}
+
+            {!isNativeMobile && (
+              <button
+                type="button"
+                disabled={entries.length === 0}
+                onClick={() => exportRankingsToCsv(entries, discipline, mode, weekLabel)}
+                className="inline-flex items-center gap-1.5 h-10 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download CSV</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Error State */}
       {error && !loading && (
@@ -350,8 +506,229 @@ export function RankingsTable({
         </div>
       )}
 
-      {/* Table Content */}
-      {!error && (
+      {/* Mobile Touch List View */}
+      {!error && isMobile && (
+        <div
+          className={`divide-y divide-slate-100 transition-opacity duration-150 ${
+            loading && entries.length > 0 ? 'opacity-50' : 'opacity-100'
+          }`}
+        >
+          {loading && entries.length === 0 ? (
+            Array.from({ length: Math.min(pageSize, 10) }).map((_, idx) => (
+              <div key={idx} className="px-3.5 py-3.5 flex items-center gap-3">
+                <div className="w-10 space-y-1.5 shrink-0">
+                  <div className="h-4 w-7 mx-auto rounded bg-slate-100 animate-pulse" />
+                  <div className="h-3 w-6 mx-auto rounded bg-slate-100 animate-pulse" />
+                </div>
+                <div className="flex-1 space-y-1.5 min-w-0">
+                  <div className="h-4 w-40 rounded bg-slate-100 animate-pulse" />
+                  <div className="h-3 w-28 rounded bg-slate-100 animate-pulse" />
+                </div>
+                <div className="w-16 space-y-1.5 shrink-0">
+                  <div className="h-4 w-14 ml-auto rounded bg-slate-100 animate-pulse" />
+                  <div className="h-3 w-10 ml-auto rounded bg-slate-100 animate-pulse" />
+                </div>
+              </div>
+            ))
+          ) : entries.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <p className="text-sm font-semibold text-slate-900">
+                No ranked players match your filters
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Try clearing your search or switching back to all nations.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={onClearFilters}
+                  className="mt-4 min-h-[44px] px-4 py-2 text-xs font-medium text-slate-900 bg-slate-100 active:bg-slate-200 rounded-lg transition-colors"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            entries.map((entry) => {
+              const isWatched = watchlistIds.has(entry.id);
+              const projectedDelta = entry.projectedDelta ?? 0;
+
+              return (
+                <div
+                  key={`mobile-${entry.rank}-${entry.id}`}
+                  onClick={() => onSelectPlayer(entry)}
+                  className="px-3.5 py-3 min-h-[72px] flex items-center gap-2.5 active:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  {/* Rank & Move */}
+                  <div className="w-11 shrink-0 text-center font-mono tabular-nums">
+                    <div
+                      className={`text-base font-bold leading-tight ${
+                        entry.rank === 1
+                          ? 'text-[#C8102E]'
+                          : entry.rank <= 3
+                            ? 'text-slate-900'
+                            : 'text-slate-700'
+                      }`}
+                    >
+                      {entry.rank}
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-none">
+                      {mode === 'live' || mode === 'world' ? (
+                        entry.rankChange > 0 ? (
+                          <span className="inline-flex items-center font-medium text-emerald-700">
+                            <ArrowUp className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            +{entry.rankChange}
+                          </span>
+                        ) : entry.rankChange < 0 ? (
+                          <span className="inline-flex items-center font-medium text-[#C8102E]">
+                            <ArrowDown className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                            {entry.rankChange}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )
+                      ) : entry.qualified ? (
+                        <span className="font-sans font-semibold text-emerald-700">Q</span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Identity & Live Context */}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-[15px] font-semibold text-slate-900 leading-snug truncate">
+                        {entry.name}
+                      </span>
+                      {entry.atCareerHigh && (mode === 'world' || mode === 'live') && (
+                        <span className="text-[10px] font-semibold text-amber-700 shrink-0">
+                          Peak
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        <span aria-hidden="true">{getCountryFlag(entry.countryCode)}</span>
+                        <span className="font-mono text-[11px] font-medium text-slate-700">
+                          {entry.countryCode}
+                        </span>
+                      </span>
+
+                      {mode === 'live' && entry.liveActivity && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`font-medium truncate max-w-[140px] ${
+                              entry.liveActivity.status === 'Champion' ||
+                              entry.liveActivity.status === 'Finalist' ||
+                              entry.liveActivity.status === 'In Contention'
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {entry.liveActivity.roundLabel}
+                          </span>
+                          {entry.liveActivity.expiringPoints > 0 && (
+                            <span className="font-mono text-[11px] tabular-nums text-[#C8102E] shrink-0">
+                              -{formatPoints(entry.liveActivity.expiringPoints)}
+                            </span>
+                          )}
+                        </>
+                      )}
+
+                      {mode === 'race' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-[11px] tabular-nums">
+                            {entry.seasonFinals}F · {entry.seasonSemis}SF
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Points & Quick Watchlist Star */}
+                  <div className="shrink-0 flex items-center gap-1">
+                    <div className="text-right font-mono tabular-nums">
+                      {mode === 'race' ? (
+                        <>
+                          <div className="text-[15px] font-bold text-slate-900 leading-tight">
+                            {entry.seasonTitles}
+                          </div>
+                          <div className="text-[10px] font-sans text-slate-400 leading-tight">
+                            {entry.seasonTitles === 1 ? 'title' : 'titles'}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-[15px] font-bold text-slate-900 leading-tight">
+                            {formatPoints(entry.points)}
+                          </div>
+                          {mode === 'live' ? (
+                            projectedDelta !== 0 ? (
+                              <div
+                                className={`text-[11px] font-medium leading-tight ${
+                                  projectedDelta > 0 ? 'text-emerald-700' : 'text-[#C8102E]'
+                                }`}
+                              >
+                                {projectedDelta > 0
+                                  ? `+${formatPoints(projectedDelta)}`
+                                  : formatPoints(projectedDelta)}
+                              </div>
+                            ) : (entry.earnedThisWeek ?? 0) > 0 ? (
+                              <div className="text-[11px] text-slate-400 leading-tight">
+                                +{formatPoints(entry.earnedThisWeek ?? 0)}
+                              </div>
+                            ) : null
+                          ) : entry.pointsDelta !== 0 ? (
+                            <div
+                              className={`text-[11px] font-medium leading-tight ${
+                                entry.pointsDelta > 0 ? 'text-emerald-700' : 'text-[#C8102E]'
+                              }`}
+                            >
+                              {entry.pointsDelta > 0
+                                ? `+${formatPoints(entry.pointsDelta)}`
+                                : formatPoints(entry.pointsDelta)}
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleWatchlist(entry);
+                      }}
+                      aria-label={
+                        isWatched
+                          ? `Remove ${entry.name} from watchlist`
+                          : `Add ${entry.name} to watchlist`
+                      }
+                      className={`min-h-[44px] min-w-[38px] -mr-1.5 inline-flex items-center justify-center rounded-lg transition-colors ${
+                        isWatched
+                          ? 'text-amber-600'
+                          : 'text-slate-300 active:text-slate-600'
+                      }`}
+                    >
+                      <Star
+                        className="h-4 w-4"
+                        fill={isWatched ? 'currentColor' : 'none'}
+                      />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Desktop Table Content */}
+      {!error && !isMobile && (
         <div className="relative overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -838,135 +1215,193 @@ export function RankingsTable({
 
       {/* Pagination & Provenance Footer */}
       {!error && totalCount > 0 && (
-        <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-slate-50/50 space-y-3">
-          {/* Row 1: Range summary + Pagination controls + Page jump */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="text-xs text-slate-600 font-mono tabular-nums">
-              Showing <strong className="text-slate-900">{formatPoints(rangeStart)}–{formatPoints(rangeEnd)}</strong> of{' '}
-              <strong className="text-slate-900">{formatPoints(totalCount)}</strong>
-              {searchScopeCount ? ` matches (Top ${searchScopeCount} scope)` : ' ranked entries'}
+        <div className="px-3.5 sm:px-6 py-3.5 sm:py-4 border-t border-slate-200 bg-slate-50/50 space-y-3">
+          {isMobile ? (
+            <div className="space-y-2.5">
+              {totalPages > 1 && (
+                <nav
+                  aria-label="Rankings pagination"
+                  className="flex items-center justify-between gap-2"
+                >
+                  <button
+                    type="button"
+                    disabled={page <= 1 || loading}
+                    onClick={() => handlePageSelect(page - 1)}
+                    className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    <span>Prev</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs tabular-nums text-slate-600">
+                      Page <strong className="text-slate-900">{page}</strong> / {totalPages}
+                    </span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => onChangePageSize(Number(e.target.value))}
+                      aria-label="Rows per page"
+                      className="h-9 px-2 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded-lg text-slate-700"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={page >= totalPages || loading}
+                    onClick={() => handlePageSelect(page + 1)}
+                    className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 active:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </nav>
+              )}
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 font-mono tabular-nums">
+                <span>
+                  {formatPoints(rangeStart)}–{formatPoints(rangeEnd)} of {formatPoints(totalCount)}
+                </span>
+                <span className="truncate">{weekLabel}</span>
+              </div>
             </div>
-
-            {totalPages > 1 && (
-              <nav
-                aria-label="Rankings pagination"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                <button
-                  type="button"
-                  disabled={page <= 1 || loading}
-                  onClick={() => handlePageSelect(1)}
-                  aria-label="First page"
-                  className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronsLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={page <= 1 || loading}
-                  onClick={() => handlePageSelect(page - 1)}
-                  aria-label="Previous page"
-                  className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span className="hidden sm:inline">Prev</span>
-                </button>
-
-                <div className="flex items-center gap-1">
-                  {visiblePages.map((item, idx) =>
-                    item === 'ellipsis' ? (
-                      <span
-                        key={`ellipsis-${idx}`}
-                        className="px-1.5 text-xs text-slate-400 select-none"
-                        aria-hidden="true"
-                      >
-                        …
-                      </span>
-                    ) : (
-                      <button
-                        key={item}
-                        type="button"
-                        disabled={loading}
-                        aria-current={item === page ? 'page' : undefined}
-                        onClick={() => handlePageSelect(item)}
-                        className={`h-9 min-w-[36px] px-2.5 rounded-lg font-mono text-xs font-medium tabular-nums transition-colors whitespace-nowrap ${
-                          item === page
-                            ? 'bg-slate-900 text-white border border-slate-900'
-                            : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 hover:text-slate-900'
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    ),
-                  )}
+          ) : (
+            <>
+              {/* Row 1: Range summary + Pagination controls + Page jump */}
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="text-xs text-slate-600 font-mono tabular-nums">
+                  Showing <strong className="text-slate-900">{formatPoints(rangeStart)}–{formatPoints(rangeEnd)}</strong> of{' '}
+                  <strong className="text-slate-900">{formatPoints(totalCount)}</strong>
+                  {searchScopeCount ? ` matches (Top ${searchScopeCount} scope)` : ' ranked entries'}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={page >= totalPages || loading}
-                  onClick={() => handlePageSelect(page + 1)}
-                  aria-label="Next page"
-                  className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                >
-                  <span className="hidden sm:inline">Next</span>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages || loading}
-                  onClick={() => handlePageSelect(totalPages)}
-                  aria-label="Last page"
-                  className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronsRight className="h-4 w-4" />
-                </button>
-
-                {/* Direct Page Jump */}
-                <form
-                  onSubmit={handleJumpSubmit}
-                  className="flex items-center gap-1.5 ml-1 pl-2 border-l border-slate-200"
-                >
-                  <label htmlFor="page-jump-input" className="text-xs text-slate-500 whitespace-nowrap">
-                    Page
-                  </label>
-                  <input
-                    id="page-jump-input"
-                    type="number"
-                    min={1}
-                    max={totalPages}
-                    value={jumpInput}
-                    onChange={(e) => setJumpInput(e.target.value)}
-                    className="w-14 h-9 px-2 text-center font-mono text-xs tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
-                  />
-                  <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap">
-                    / {totalPages}
-                  </span>
-                </form>
-              </nav>
-            )}
-          </div>
-
-          {/* Row 2: Sources & Update Week */}
-          <div className="pt-2.5 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
-            <span className="font-mono tabular-nums">{weekLabel}</span>
-            {sources.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-slate-400">Sources:</span>
-                {sources.slice(0, 3).map((source) => (
-                  <a
-                    key={source.uri}
-                    href={source.uri}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-600 hover:text-[#C8102E] transition-colors"
+                {totalPages > 1 && (
+                  <nav
+                    aria-label="Rankings pagination"
+                    className="flex flex-wrap items-center gap-1.5"
                   >
-                    <span className="max-w-[200px] truncate">{source.title}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                ))}
+                    <button
+                      type="button"
+                      disabled={page <= 1 || loading}
+                      onClick={() => handlePageSelect(1)}
+                      aria-label="First page"
+                      className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronsLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page <= 1 || loading}
+                      onClick={() => handlePageSelect(page - 1)}
+                      aria-label="Previous page"
+                      className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                      <span className="hidden sm:inline">Prev</span>
+                    </button>
+
+                    <div className="flex items-center gap-1">
+                      {visiblePages.map((item, idx) =>
+                        item === 'ellipsis' ? (
+                          <span
+                            key={`ellipsis-${idx}`}
+                            className="px-1.5 text-xs text-slate-400 select-none"
+                            aria-hidden="true"
+                          >
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            disabled={loading}
+                            aria-current={item === page ? 'page' : undefined}
+                            onClick={() => handlePageSelect(item)}
+                            className={`h-9 min-w-[36px] px-2.5 rounded-lg font-mono text-xs font-medium tabular-nums transition-colors whitespace-nowrap ${
+                              item === page
+                                ? 'bg-slate-900 text-white border border-slate-900'
+                                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        ),
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={page >= totalPages || loading}
+                      onClick={() => handlePageSelect(page + 1)}
+                      aria-label="Next page"
+                      className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                    >
+                      <span className="hidden sm:inline">Next</span>
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages || loading}
+                      onClick={() => handlePageSelect(totalPages)}
+                      aria-label="Last page"
+                      className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronsRight className="h-4 w-4" />
+                    </button>
+
+                    {/* Direct Page Jump */}
+                    <form
+                      onSubmit={handleJumpSubmit}
+                      className="flex items-center gap-1.5 ml-1 pl-2 border-l border-slate-200"
+                    >
+                      <label htmlFor="page-jump-input" className="text-xs text-slate-500 whitespace-nowrap">
+                        Page
+                      </label>
+                      <input
+                        id="page-jump-input"
+                        type="number"
+                        min={1}
+                        max={totalPages}
+                        value={jumpInput}
+                        onChange={(e) => setJumpInput(e.target.value)}
+                        className="w-14 h-9 px-2 text-center font-mono text-xs tabular-nums bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
+                      />
+                      <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                        / {totalPages}
+                      </span>
+                    </form>
+                  </nav>
+                )}
               </div>
-            )}
-          </div>
+
+              {/* Row 2: Sources & Update Week */}
+              <div className="pt-2.5 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
+                <span className="font-mono tabular-nums">{weekLabel}</span>
+                {sources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="text-slate-400">Sources:</span>
+                    {sources.slice(0, 3).map((source) => (
+                      <a
+                        key={source.uri}
+                        href={source.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-slate-600 hover:text-[#C8102E] transition-colors"
+                      >
+                        <span className="max-w-[200px] truncate">{source.title}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
     </section>

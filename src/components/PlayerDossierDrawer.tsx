@@ -30,6 +30,7 @@ interface PlayerDossierDrawerProps {
   discipline: DisciplineCode;
   allEntries: RankedEntry[];
   isWatched: boolean;
+  isMobile?: boolean;
   onClose: () => void;
   onToggleWatchlist: (entry: RankedEntry) => void;
   onCompareWithPlayer: (entry: RankedEntry) => void;
@@ -41,6 +42,7 @@ export function PlayerDossierDrawer({
   discipline,
   allEntries,
   isWatched,
+  isMobile = false,
   onClose,
   onToggleWatchlist,
   onCompareWithPlayer,
@@ -120,75 +122,97 @@ export function PlayerDossierDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end"
+      className={`fixed inset-0 z-50 flex ${
+        isMobile ? 'items-end justify-center pt-safe' : 'justify-end'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="dossier-player-name"
     >
       <div
-        className="fixed inset-0 bg-slate-950/45 transition-opacity"
+        className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
       />
 
-      <aside className="relative z-10 w-full max-w-xl bg-white h-full overflow-y-auto border-l border-slate-200 flex flex-col">
+      <aside
+        className={`relative z-10 w-full bg-white overflow-y-auto flex flex-col pb-safe ${
+          isMobile
+            ? 'max-h-[92dvh] rounded-t-2xl border-t border-slate-200 shadow-2xl'
+            : 'max-w-xl h-full border-l border-slate-200 pt-safe'
+        }`}
+      >
         {/* Drawer Header */}
-        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-6 py-5 flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span>{disciplineInfo.label}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">Rank #{entry.rank}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {getCountryFlag(entry.countryCode)}{' '}
-                {getCountryDisplayName(entry.countryCode, entry.countryName)}
-              </span>
+        <div
+          className={`sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200 ${
+            isMobile ? 'px-4 pt-2 pb-3.5' : 'px-6 py-5'
+          }`}
+        >
+          {isMobile && (
+            <div
+              aria-hidden="true"
+              className="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-2.5"
+            />
+          )}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                <span>{disciplineInfo.label}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">Rank #{entry.rank}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">
+                  {getCountryFlag(entry.countryCode)}{' '}
+                  {getCountryDisplayName(entry.countryCode, entry.countryName)}
+                </span>
+              </div>
+              <h2
+                id="dossier-player-name"
+                className={`mt-1 font-display font-bold tracking-tight text-slate-900 leading-tight ${
+                  isMobile ? 'text-2xl' : 'text-3xl'
+                }`}
+              >
+                {entry.name}
+              </h2>
             </div>
-            <h2
-              id="dossier-player-name"
-              className="mt-1 font-display text-3xl font-bold tracking-tight text-slate-900 leading-tight"
-            >
-              {entry.name}
-            </h2>
-          </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close player dossier"
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
-          >
-            <X className="h-5 w-5" />
-          </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close player dossier"
+              className="min-h-[44px] min-w-[44px] -mr-2 -mt-1 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 active:bg-slate-200 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-8 flex-1">
+        <div className={`${isMobile ? 'p-4 space-y-6' : 'p-6 space-y-8'} flex-1`}>
           {/* Action Row */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className={`${isMobile ? 'grid grid-cols-2 gap-2.5' : 'flex flex-wrap items-center gap-2.5'}`}>
             <button
               type="button"
               onClick={() => onToggleWatchlist(entry)}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                 isWatched
                   ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
                   : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
               <Star
-                className="h-3.5 w-3.5"
+                className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0"
                 fill={isWatched ? 'currentColor' : 'none'}
               />
-              <span>{isWatched ? 'In Watchlist' : 'Add to Watchlist'}</span>
+              <span>{isWatched ? 'In Watchlist' : 'Watchlist'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => onCompareWithPlayer(entry)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
             >
-              <Scale className="h-3.5 w-3.5" />
-              <span>Compare Head-to-Head</span>
+              <Scale className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0" />
+              <span>{isMobile ? 'Head-to-Head' : 'Compare Head-to-Head'}</span>
             </button>
           </div>
 
@@ -335,9 +359,7 @@ export function PlayerDossierDrawer({
                           <div
                             key={`counted-${item.tournament}-${idx}`}
                             className={`px-3.5 py-2.5 flex items-start justify-between gap-3 text-sm ${
-                              isLiveIn
-                                ? 'bg-emerald-50/50 border-l-2 border-l-emerald-600'
-                                : ''
+                              isLiveIn ? 'bg-emerald-50/70' : ''
                             }`}
                           >
                             <div className="flex items-start gap-2.5 min-w-0">

@@ -64,9 +64,9 @@ export function LeaderHero({
         : 'World Tour Race #1';
 
   return (
-    <section aria-label="Discipline Leader Summary" className="space-y-4">
+    <section aria-label="Discipline Leader Summary" className="space-y-3 sm:space-y-4">
       {/* Editorial Hero Showcase */}
-      <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950 min-h-[216px]">
+      <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950 min-h-[156px] sm:min-h-[216px]">
         {!imageFailed ? (
           <img
             src={HERO_IMAGE_PATH}
@@ -82,12 +82,12 @@ export function LeaderHero({
         {/* Measured Contrast Scrim */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/75 to-slate-950/35"
+          className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/78 to-slate-950/40"
         />
 
-        <div className="relative z-10 flex flex-col justify-between gap-6 p-6 sm:p-8 lg:flex-row lg:items-end">
-          <div className="space-y-3 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-300">
+        <div className="relative z-10 flex flex-col justify-between gap-4 sm:gap-6 p-4 sm:p-8 lg:flex-row lg:items-end">
+          <div className="space-y-2 sm:space-y-3 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs font-medium text-slate-300">
               <span className="text-white">{modeTitle}</span>
               <span aria-hidden="true">·</span>
               <span>{disciplineInfo.label}</span>
@@ -97,8 +97,8 @@ export function LeaderHero({
               </span>
               {totalRankedCount > 0 && isPointsMode && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-slate-300">
+                  <span className="hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline font-mono tabular-nums text-slate-300">
                     {formatPoints(totalRankedCount)} ranked
                   </span>
                 </>
@@ -106,27 +106,27 @@ export function LeaderHero({
             </div>
 
             {loading && !leader ? (
-              <div className="space-y-3 py-1">
-                <div className="h-10 w-72 max-w-full rounded bg-white/15 animate-pulse" />
-                <div className="h-5 w-52 rounded bg-white/10 animate-pulse" />
+              <div className="space-y-2.5 py-1">
+                <div className="h-8 sm:h-10 w-64 sm:w-72 max-w-full rounded bg-white/15 animate-pulse" />
+                <div className="h-4 sm:h-5 w-48 sm:w-52 rounded bg-white/10 animate-pulse" />
               </div>
             ) : leader ? (
               <>
-                <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05]">
+                <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05]">
                   {leader.name}
                 </h1>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-200">
+                <div className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-200">
                   <span className="inline-flex items-center gap-1.5 font-medium text-white">
                     <span aria-hidden="true">{getCountryFlag(leader.countryCode)}</span>
                     <span>{getCountryDisplayName(leader.countryCode, leader.countryName)}</span>
-                    <span className="font-mono text-xs text-slate-300">
+                    <span className="font-mono text-[11px] sm:text-xs text-slate-300">
                       {leader.countryCode}
                     </span>
                   </span>
                   {leader.peakDate && (
                     <>
-                      <span className="text-slate-400" aria-hidden="true">·</span>
-                      <span className="font-mono text-xs tabular-nums">
+                      <span className="text-slate-400 hidden sm:inline" aria-hidden="true">·</span>
+                      <span className="font-mono text-xs tabular-nums hidden sm:inline">
                         Career Peak #{leader.peakRank ?? 1} ({formatPeakDate(leader.peakDate)})
                       </span>
                     </>
@@ -150,32 +150,33 @@ export function LeaderHero({
                 </div>
               </>
             ) : (
-              <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05]">
+              <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05]">
                 {disciplineInfo.label} Rankings
               </h1>
             )}
           </div>
 
           {leader && (
-            <div className="flex flex-row items-end justify-between lg:flex-col lg:items-end gap-3 shrink-0">
+            <div className="flex flex-row items-end justify-between lg:flex-col lg:items-end gap-3 shrink-0 pt-1 sm:pt-0">
               <div className="text-left lg:text-right">
-                <p className="text-xs text-slate-300">
+                <p className="text-[11px] sm:text-xs text-slate-300">
                   {mode === 'live'
                     ? 'Live Projected Points'
                     : mode === 'world' || leader.points > 0
                       ? 'Official Ranking Points'
                       : '2026 World Tour Titles'}
                 </p>
-                <p className="font-mono text-3xl sm:text-4xl font-semibold tabular-nums text-white tracking-tight">
+                <p className="font-mono text-2xl sm:text-4xl font-semibold tabular-nums text-white tracking-tight">
                   {leader.points > 0 ? formatPoints(leader.points) : leader.seasonTitles}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onInspectPlayer(leader)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-100 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-100 active:bg-slate-200 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                <span>View Player Dossier</span>
+                <span className="sm:hidden">Player Dossier</span>
+                <span className="hidden sm:inline">View Player Dossier</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -183,131 +184,133 @@ export function LeaderHero({
         </div>
       </div>
 
-      {/* Full-width 4-column KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-        <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">
+      {/* Full-width 2x2 (mobile) / 4-column (desktop) KPI Strip */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+        <div className="bg-white p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
             {mode === 'live'
-              ? 'Active In Week Tournaments'
+              ? 'Active This Week'
               : mode === 'world'
                 ? 'Total Ranked Pool'
                 : 'Qualified Top 8'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-7 w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
           ) : mode === 'live' ? (
             <>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
                 {formatPoints(activePlayersCount)}
               </p>
-              <p className="mt-1 text-xs text-slate-500 truncate">
-                Ranked entries across {activeTournamentsCount} graded events
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+                Across {activeTournamentsCount} graded events
               </p>
             </>
           ) : mode === 'world' ? (
             <>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
                 {formatPoints(totalRankedCount)}
               </p>
-              <p className="mt-1 text-xs text-slate-500 truncate">
-                Official BWF {disciplineInfo.label} entries
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+                Official {disciplineInfo.shortLabel} entries
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
                 {summary?.qualifiedCount ?? 0} / 8
               </p>
-              <p className="mt-1 text-xs text-slate-500 truncate">
-                Confirmed World Tour Finals spots
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+                Confirmed Finals spots
               </p>
             </>
           )}
         </div>
 
-        <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">
+        <div className="bg-white p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
             {isPointsMode ? 'Top 10 Cutoff' : '2026 Title Leader'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-7 w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
           ) : isPointsMode ? (
             <>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
                 {tenth ? formatPoints(tenth.points) : '—'}
               </p>
-              <p className="mt-1 text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
                 {tenth ? `#${tenth.rank} ${tenth.name}` : 'Minimum Top 10 threshold'}
               </p>
             </>
           ) : mostTitlesLeader ? (
             <>
-              <p className="mt-1.5 text-lg font-semibold text-slate-900 truncate">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
                 {mostTitlesLeader.name}
               </p>
-              <p className="mt-1 text-xs font-mono tabular-nums text-emerald-700">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 truncate">
                 {mostTitlesLeader.seasonTitles} titles · {mostTitlesLeader.seasonFinals} finals
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1.5 text-lg font-semibold text-slate-900">—</p>
-              <p className="mt-1 text-xs text-slate-500">Season titles tally</p>
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900">—</p>
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500">Season titles tally</p>
             </>
           )}
         </div>
 
-        <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">
+        <div className="bg-white p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
             {mode === 'live'
               ? 'Biggest Live Climber'
               : mode === 'world'
-                ? 'Biggest Weekly Climber (Top 50)'
+                ? 'Biggest Climber'
                 : 'At Career-High Rank'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-7 w-32 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-24 sm:w-32 rounded bg-slate-100 animate-pulse" />
           ) : isPointsMode && biggestClimber ? (
             <>
-              <p className="mt-1.5 text-lg font-semibold text-slate-900 truncate">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
                 {biggestClimber.name}
               </p>
-              <p className="mt-1 text-xs font-mono tabular-nums text-emerald-700">
-                ▲ +{biggestClimber.rankChange} spots · Now #{biggestClimber.rank}
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 truncate">
+                ▲ +{biggestClimber.rankChange} · Now #{biggestClimber.rank}
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
                 {summary?.careerHighCount ?? 0}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
                 Competitors at career peak
               </p>
             </>
           )}
         </div>
 
-        <div className="p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Leading Nation (Top 50)</p>
+        <div className="bg-white p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+            Leading Nation (Top 50)
+          </p>
           {loading && !leadingNation ? (
-            <div className="mt-2 h-7 w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
           ) : leadingNation ? (
             <>
-              <p className="mt-1.5 text-lg font-semibold text-slate-900 truncate">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
                 <span className="mr-1.5" aria-hidden="true">
                   {getCountryFlag(leadingNation.code)}
                 </span>
                 {leadingNation.name}
               </p>
-              <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-                {leadingNation.count} entries in Top 50 ({leadingNation.code})
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 truncate">
+                {leadingNation.count} in Top 50 ({leadingNation.code})
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1.5 text-lg font-semibold text-slate-900">—</p>
-              <p className="mt-1 text-xs text-slate-500">Awaiting live table</p>
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900">—</p>
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500">Awaiting live table</p>
             </>
           )}
         </div>

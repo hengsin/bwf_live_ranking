@@ -112,25 +112,25 @@ export function HeadToHeadView({
           className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/80 to-slate-950/60"
         />
 
-        <div className="relative z-10 p-6 sm:p-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">
+        <div className="relative z-10 p-4 sm:p-8 flex flex-col gap-4 sm:gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1.5 sm:space-y-2">
+            <p className="text-[11px] sm:text-xs font-medium text-slate-300">
               BWF Head-to-Head Matchup · {disciplineInfo.label}
             </p>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-white">
               {playerA && playerB
                 ? `${playerA.name} vs ${playerB.name}`
                 : 'Select Two Competitors to Compare'}
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 bg-white/10 p-1 rounded-lg backdrop-blur-xs self-start">
+          <div className="grid grid-cols-5 sm:flex sm:flex-wrap items-center gap-1 bg-white/10 p-1 rounded-lg backdrop-blur-xs w-full sm:w-auto sm:self-start">
             {DISCIPLINES.map((d) => (
               <button
                 key={d.code}
                 type="button"
                 onClick={() => onChangeDiscipline(d.code)}
-                className={`px-3 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors whitespace-nowrap ${
                   d.code === discipline
                     ? 'bg-white text-slate-950'
                     : 'text-slate-200 hover:text-white'
@@ -145,16 +145,16 @@ export function HeadToHeadView({
 
       {/* Player Selectors & Metric Comparison */}
       {entries.length < 2 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center text-sm text-slate-600">
           Loading {disciplineInfo.label} standings to populate head-to-head selectors...
         </div>
       ) : (
         playerA &&
         playerB && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
             {/* Left 7 Cols: Side-by-Side Quantitative Breakdown */}
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="p-5 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 sm:p-5 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div className="space-y-1.5">
                   <label
                     htmlFor="compare-player-a"
@@ -166,7 +166,7 @@ export function HeadToHeadView({
                     id="compare-player-a"
                     value={playerA.id}
                     onChange={(e) => onChangeSelectedIds([e.target.value, playerB.id])}
-                    className="w-full h-10 px-3 text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
+                    className="w-full h-11 sm:h-10 px-3 text-base sm:text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
                   >
                     {entries.map((e) => (
                       <option key={e.id} value={e.id} disabled={e.id === playerB.id}>
@@ -187,7 +187,7 @@ export function HeadToHeadView({
                     id="compare-player-b"
                     value={playerB.id}
                     onChange={(e) => onChangeSelectedIds([playerA.id, e.target.value])}
-                    className="w-full h-10 px-3 text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
+                    className="w-full h-11 sm:h-10 px-3 text-base sm:text-sm font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-slate-400"
                   >
                     {entries.map((e) => (
                       <option key={e.id} value={e.id} disabled={e.id === playerA.id}>
@@ -200,29 +200,29 @@ export function HeadToHeadView({
 
               {/* Player Identity Strip */}
               <div className="grid grid-cols-2 divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/50">
-                <div className="p-5">
-                  <p className="text-xs text-slate-500">
+                <div className="p-3.5 sm:p-5 min-w-0">
+                  <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                     {getCountryFlag(playerA.countryCode)}{' '}
                     {getCountryDisplayName(playerA.countryCode, playerA.countryName)}
                   </p>
-                  <p className="mt-1 font-display text-2xl font-bold text-slate-900 truncate">
+                  <p className="mt-1 font-display text-lg sm:text-2xl font-bold text-slate-900 truncate">
                     {playerA.name}
                   </p>
-                  <p className="mt-1 font-mono text-xs tabular-nums text-[#C8102E] font-semibold">
-                    World Rank #{playerA.rank}
+                  <p className="mt-1 font-mono text-[11px] sm:text-xs tabular-nums text-[#C8102E] font-semibold truncate">
+                    Rank #{playerA.rank}
                     {playerA.peakRank ? ` · Peak #${playerA.peakRank}` : ''}
                   </p>
                 </div>
-                <div className="p-5 text-right">
-                  <p className="text-xs text-slate-500">
+                <div className="p-3.5 sm:p-5 text-right min-w-0">
+                  <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                     {getCountryDisplayName(playerB.countryCode, playerB.countryName)}{' '}
                     {getCountryFlag(playerB.countryCode)}
                   </p>
-                  <p className="mt-1 font-display text-2xl font-bold text-slate-900 truncate">
+                  <p className="mt-1 font-display text-lg sm:text-2xl font-bold text-slate-900 truncate">
                     {playerB.name}
                   </p>
-                  <p className="mt-1 font-mono text-xs tabular-nums text-slate-700 font-semibold">
-                    World Rank #{playerB.rank}
+                  <p className="mt-1 font-mono text-[11px] sm:text-xs tabular-nums text-slate-700 font-semibold truncate">
+                    Rank #{playerB.rank}
                     {playerB.peakRank ? ` · Peak #${playerB.peakRank}` : ''}
                   </p>
                 </div>

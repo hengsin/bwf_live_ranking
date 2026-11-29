@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CurrentWeekTournaments } from './components/CurrentWeekTournaments';
 import { HeadToHeadView } from './components/HeadToHeadView';
 import { LeaderHero } from './components/LeaderHero';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { PlayerDossierDrawer } from './components/PlayerDossierDrawer';
 import { RankingsTable } from './components/RankingsTable';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdateNotifierBanner } from './components/UpdateNotifierBanner';
 import { WatchlistView } from './components/WatchlistView';
+import { DISCIPLINES } from './types/rankings';
 import type {
   CurrentWeekResponse,
   DisciplineCode,
@@ -20,6 +22,7 @@ import type {
   WorkspaceView,
 } from './types/rankings';
 import { apiFetch } from './utils/apiFetch';
+import { useMobileLayout } from './utils/platform';
 
 const WATCHLIST_STORAGE_KEY = 'shuttlerank_bwf_watchlist_v1';
 const PAGE_SIZE_STORAGE_KEY = 'shuttlerank_bwf_pagesize_v1';
@@ -46,6 +49,7 @@ function loadInitialPageSize(): number {
 }
 
 export default function App() {
+  const { isMobile, isNativeMobile } = useMobileLayout();
   const [activeDiscipline, setActiveDiscipline] = useState<DisciplineCode>('MS');
   const [rankingMode, setRankingMode] = useState<RankingMode>('live');
   const [activeView, setActiveView] = useState<WorkspaceView>('rankings');
@@ -411,6 +415,36 @@ export default function App() {
     return Array.from(map.values()).sort((a, b) => a.rank - b.rank);
   }, [currentData]);
 
+  // Close mobile overlays (Player Dossier / Nav Drawer) on Android hardware/gesture Back
+  const hasMobileOverlay = Boolean(selectedPlayer) || mobileMenuOpen;
+  const pushedHistoryRef = useRef(false);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    if (hasMobileOverlay && !pushedHistoryRef.current) {
+      window.history.pushState({ shuttleOverlay: true }, '');
+      pushedHistoryRef.current = true;
+    } else if (!hasMobileOverlay && pushedHistoryRef.current) {
+      pushedHistoryRef.current = false;
+      if (window.history.state?.shuttleOverlay) {
+        window.history.back();
+      }
+    }
+  }, [hasMobileOverlay, isMobile]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const handlePopState = () => {
+      if (pushedHistoryRef.current) {
+        pushedHistoryRef.current = false;
+        setSelectedPlayer(null);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isMobile]);
+
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900">
       <Sidebar
@@ -435,13 +469,47 @@ export default function App() {
           rankingMode={rankingMode}
           activeView={activeView}
           isRefreshing={isLoading}
+          isMobile={isMobile}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onRefresh={handleRefresh}
         />
 
         <UpdateNotifierBanner />
 
-        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+        <main
+          className={`flex-1 w-full max-w-[1280px] mx-auto px-safe ${
+            isMobile
+              ? 'px-3 pt-3 pb-mobile-nav space-y-3.5'
+              : 'px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6'
+          }`}
+        >
+          {/* One-Tap Mobile Discipline Strip (non-sticky so sticky chrome stays <= 15%) */}
+          {isMobile && activeView === 'rankings' && (
+            <nav
+              aria-label="Quick BWF discipline switcher"
+              className="grid grid-cols-5 gap-1 p-1 bg-white border border-slate-200 rounded-xl"
+            >
+              {DISCIPLINES.map((disc) => {
+                const isSelected = activeDiscipline === disc.code;
+                return (
+                  <button
+                    key={disc.code}
+                    type="button"
+                    onClick={() => handleSelectDiscipline(disc.code)}
+                    aria-pressed={isSelected}
+                    className={`min-h-[40px] rounded-lg font-mono text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                      isSelected
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 active:bg-slate-100'
+                    }`}
+                  >
+                    {disc.shortLabel}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
           {activeView === 'rankings' && (
             <>
               <LeaderHero
@@ -463,6 +531,7 @@ export default function App() {
                 <CurrentWeekTournaments
                   data={currentWeekData}
                   loading={weekLoading}
+                  isMobile={isMobile}
                 />
               )}
 
@@ -489,6 +558,8 @@ export default function App() {
                 error={currentError}
                 watchlistIds={watchlistIds}
                 compareIds={currentCompareIds}
+                isMobile={isMobile}
+                isNativeMobile={isNativeMobile}
                 onChangeMode={handleChangeMode}
                 onChangeSearch={handleChangeSearch}
                 onChangeCountry={handleChangeCountry}
@@ -524,6 +595,7 @@ export default function App() {
           {activeView === 'watchlist' && (
             <WatchlistView
               items={watchlist}
+              isMobile={isMobile}
               onRemoveItem={(id) =>
                 setWatchlist((prev) => prev.filter((item) => item.id !== id))
               }
@@ -537,11 +609,25 @@ export default function App() {
         </main>
       </div>
 
+      {isMobile && (
+        <MobileBottomNav
+          activeView={activeView}
+          watchlistCount={watchlist.length}
+          compareCount={currentCompareIds.length}
+          onSelectView={(view) => {
+            setActiveView(view);
+            setSelectedPlayer(null);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      )}
+
       <PlayerDossierDrawer
         entry={selectedPlayer}
         discipline={activeDiscipline}
         allEntries={combinedEntries}
         isWatched={selectedPlayer ? watchlistIds.has(selectedPlayer.id) : false}
+        isMobile={isMobile}
         onClose={() => setSelectedPlayer(null)}
         onToggleWatchlist={handleToggleWatchlist}
         onCompareWithPlayer={handleCompareFromDossier}

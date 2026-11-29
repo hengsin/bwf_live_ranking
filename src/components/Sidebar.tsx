@@ -33,9 +33,9 @@ export function Sidebar({
   onSelectView,
 }: SidebarProps) {
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-white border-r border-slate-200">
+    <div className="flex h-full flex-col bg-white border-r border-slate-200 pt-safe pb-safe">
       {/* Brand Zone: Single-line wordmark */}
-      <div className="flex h-16 items-center justify-between px-6 border-b border-slate-200 shrink-0">
+      <div className="flex h-16 items-center justify-between px-5 sm:px-6 border-b border-slate-200 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -68,7 +68,7 @@ export function Sidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation menu"
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
         >
           <X className="h-5 w-5" />
         </button>
