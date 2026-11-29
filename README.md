@@ -68,7 +68,7 @@ from a single port with hot module replacement.
 npm run dev        # or: bun run dev
 ```
 
-Open <http://localhost:3000>. To use another port:
+Open <http://localhost:3000> (in local development the server binds to `localhost` by default; pass `HOST=0.0.0.0` to expose it on your network). To use another port:
 
 ```bash
 PORT=8080 npm run dev
@@ -108,6 +108,7 @@ npm run clean      # removes dist/ and any generated server output
 | Variable      | Required | Description                                                     |
 | ------------- | -------- | --------------------------------------------------------------- |
 | `PORT`        | No       | HTTP port, default `3000`.                                      |
+| `HOST`        | No       | Bind host; defaults to `localhost` in local dev and `0.0.0.0` in production. |
 | `APP_URL`     | No       | Public URL of the deployment, used for self-referential links.  |
 | `NODE_ENV`    | No       | Set to `production` to serve the built SPA instead of Vite dev. |
 | `DISABLE_HMR` | No       | Set to `true` to disable Vite HMR and file watching.            |
@@ -187,9 +188,11 @@ npm run build:desktop:mac:zip  # macOS arm64 (ZIP)
 
 Artifacts are written to `release/desktop/`. Note that building a macOS `.dmg` requires running on macOS (`hdiutil`), while `build:desktop:mac:zip` produces the macOS arm64 `.zip` archive directly.
 
+The desktop app also checks GitHub Releases (`hengsin/bwf_live_ranking`) in the background and shows a dismissible update banner when a newer version is available.
+
 ### Chrome Extension (Manifest V3)
 
-The Chrome extension target runs the full BWF Live Rankings engine directly inside its Manifest V3 background service worker (no separate backend server required) and supports both toolbar popup and Chrome Side Panel modes:
+The Chrome extension target runs the full BWF Live Rankings engine directly inside its Manifest V3 background service worker (no separate backend server required). Clicking the toolbar icon opens ShuttleRank in a full browser tab (or focuses the existing tab if already open):
 
 ```bash
 npm run build:extension        # Unpacked extension -> dist-extension/

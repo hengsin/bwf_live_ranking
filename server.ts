@@ -96,9 +96,13 @@ export async function createExpressApp(options: StartServerOptions = {}): Promis
 }
 
 export async function startServer(options: StartServerOptions = {}): Promise<RunningServer> {
+  const isProduction = options.isProduction ?? process.env.NODE_ENV === 'production';
   const requestedPort = options.port ?? (Number(process.env.PORT) || 3000);
-  const host = options.host ?? '0.0.0.0';
-  const app = await createExpressApp(options);
+  const defaultHost =
+    process.env.HOST?.trim() ||
+    (!isProduction && !process.env.K_SERVICE ? 'localhost' : '0.0.0.0');
+  const host = options.host ?? defaultHost;
+  const app = await createExpressApp({ ...options, isProduction });
 
   return new Promise<RunningServer>((resolve, reject) => {
     const server = app.listen(requestedPort, host, () => {

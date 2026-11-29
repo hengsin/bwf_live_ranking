@@ -6,6 +6,7 @@ import { PlayerDossierDrawer } from './components/PlayerDossierDrawer';
 import { RankingsTable } from './components/RankingsTable';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { UpdateNotifierBanner } from './components/UpdateNotifierBanner';
 import { WatchlistView } from './components/WatchlistView';
 import type {
   CurrentWeekResponse,
@@ -437,6 +438,8 @@ export default function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onRefresh={handleRefresh}
         />
+
+        <UpdateNotifierBanner />
 
         <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
           {activeView === 'rankings' && (

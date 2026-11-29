@@ -40,24 +40,4 @@ if (fs.existsSync(iconsSrc)) {
   fs.cpSync(iconsSrc, iconsOut, { recursive: true, force: true });
 }
 
-// 4. Add popup/side-panel sizing stylesheet for extension entry HTML
-const extCss = `html, body {
-  min-width: min(780px, 100vw);
-  min-height: 580px;
-}
-`;
-fs.writeFileSync(path.join(outDir, 'extension-shell.css'), extCss, 'utf8');
-
-const indexPath = path.join(outDir, 'index.html');
-if (fs.existsSync(indexPath)) {
-  let html = fs.readFileSync(indexPath, 'utf8');
-  if (!html.includes('extension-shell.css')) {
-    html = html.replace(
-      '</head>',
-      '    <link rel="stylesheet" href="./extension-shell.css" />\n  </head>',
-    );
-    fs.writeFileSync(indexPath, html, 'utf8');
-  }
-}
-
 console.log('Built Chrome Extension (MV3) -> dist-extension/');
