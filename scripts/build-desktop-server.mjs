@@ -19,6 +19,7 @@ await esbuild.build({
   external: ['vite', 'electron'],
   define: {
     'process.env.NODE_ENV': '"production"',
+    'import.meta.url': 'undefined',
   },
 });
 

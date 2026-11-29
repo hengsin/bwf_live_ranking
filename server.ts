@@ -36,8 +36,9 @@ function resolveDefaultDistPath(): string {
   } catch {
     // ESM runtime without __dirname
   }
-  if (typeof import.meta !== 'undefined' && import.meta.url) {
-    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+  const metaUrl = import.meta.url;
+  if (metaUrl) {
+    return path.resolve(path.dirname(fileURLToPath(metaUrl)), 'dist');
   }
   return path.resolve(process.cwd(), 'dist');
 }
