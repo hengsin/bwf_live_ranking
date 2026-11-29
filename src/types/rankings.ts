@@ -204,7 +204,6 @@ export interface PlayerProfileResponse {
   partnerProfiles?: PartnerProfile[];
   tourSummary?: string;
   playingStyle: string | null;
-  aiError?: string;
   careerHighRank: string;
   recentTournaments: RecentTournamentResult[];
   keyRivals: string[];
@@ -226,7 +225,6 @@ export interface HeadToHeadResponse {
   overallRecord: string;
   recentMeetings: HeadToHeadMeeting[];
   tacticalSummary: string;
-  aiError?: string;
   sources: GroundingSource[];
   fetchedAt: string;
 }

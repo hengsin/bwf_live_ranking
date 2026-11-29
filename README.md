@@ -20,9 +20,9 @@ before the next BWF update.
 - **Search, country filter, active-player filter, sorting and pagination** —
   all handled server-side.
 - **Player dossier** — form, ranking history, peak rank, recent results and
-  AI-generated notes for the selected player (when a Gemini API key is set).
-- **Head-to-head comparison** — side-by-side record and AI-generated analysis
-  for any two players in a discipline (when a Gemini API key is set).
+  biographies for both singles players and doubles partnerships.
+- **Head-to-head comparison** — side-by-side ranking and 2026 season comparison
+  for any two players in a discipline.
 - **Watchlist** — pin players across disciplines; persisted in `localStorage`.
 - Responsive, keyboard-friendly UI with a light editorial theme.
 
@@ -32,7 +32,6 @@ before the next BWF update.
 | --------- | ------------------------------------------------------- |
 | Frontend  | React 19, TypeScript, Tailwind CSS 4, Motion, Lucide     |
 | Backend   | Node.js, Express 4, Vite (dev middleware / prod build)  |
-| AI        | Google Gemini via `@google/genai` (optional)             |
 | Tooling   | Vite 8, tsx, TypeScript, Bun or npm                     |
 
 The Express server doubles as the API and the SPA host: in development it mounts
@@ -44,9 +43,6 @@ Vite as middleware, and in production it serves the static `dist/` build.
 
 - **Node.js 22.18+** (or 24 LTS) — the server runs TypeScript directly via
   Node's built-in type stripping. Bun 1.2+ also works.
-- **Optional:** a Gemini API key to enable the AI-assisted player dossier and
-  head-to-head analysis. Without it the app runs normally and falls back to
-  locally computed BWF statistics and bio text for those sections.
 
 ### Clone and install
 
@@ -61,7 +57,6 @@ npm install        # or: bun install
 
 ```bash
 cp .env.example .env
-# edit .env and set GEMINI_API_KEY=... to enable the AI features
 ```
 
 ### Run in development
@@ -110,13 +105,12 @@ npm run clean      # removes dist/ and any generated server output
 
 ## Environment variables
 
-| Variable         | Required | Description                                                        |
-| ---------------- | -------- | ------------------------------------------------------------------ |
-| `GEMINI_API_KEY` | No       | Optional. Enables AI-generated player dossiers and head-to-head analysis. When unset, the app falls back to locally computed statistics and bio text. |
-| `PORT`           | No       | HTTP port, default `3000`.                                          |
-| `APP_URL`        | No       | Public URL of the deployment, used for self-referential links.     |
-| `NODE_ENV`       | No       | Set to `production` to serve the built SPA instead of Vite dev.    |
-| `DISABLE_HMR`    | No       | Set to `true` to disable Vite HMR and file watching.               |
+| Variable      | Required | Description                                                     |
+| ------------- | -------- | --------------------------------------------------------------- |
+| `PORT`        | No       | HTTP port, default `3000`.                                      |
+| `APP_URL`     | No       | Public URL of the deployment, used for self-referential links.  |
+| `NODE_ENV`    | No       | Set to `production` to serve the built SPA instead of Vite dev. |
+| `DISABLE_HMR` | No       | Set to `true` to disable Vite HMR and file watching.            |
 
 `.env` files are git-ignored; only `.env.example` is tracked.
 
@@ -137,7 +131,7 @@ endpoints to force an upstream fetch.
 
 ```text
 .
-├── server.ts              # Express API, upstream data fetching, Gemini calls
+├── server.ts              # Express API and upstream data fetching
 ├── bwfLiveEngine.ts       # BWF v6 points model, live-week dataset and projection
 ├── index.html             # Vite entry HTML
 ├── vite.config.ts         # Vite plugins, aliases and build config

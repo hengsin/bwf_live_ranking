@@ -329,12 +329,6 @@ export function PlayerDossierDrawer({
                       {profile.playingStyle}
                     </p>
                   )}
-                  {profile.aiError && (
-                    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
-                      <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                      <p>{profile.aiError}</p>
-                    </div>
-                  )}
                 </div>
 
                 {/* Recent 2026 Tournaments */}

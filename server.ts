@@ -4,7 +4,6 @@ import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   BWF_V6_POINTS_TABLE,
   BWF_V6_SPEC_URL,
@@ -24,7 +23,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_NAME = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
 const WIKI_USER_AGENT = 'ShuttleRankBWFApp/1.0 (https://shuttlerank.app; contact@shuttlerank.app)';
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -256,65 +254,6 @@ let raceSnapshotPromise: Promise<Record<string, RankedEntry[]>> | null = null;
 
 const profileCache = new Map<string, CacheRecord<Record<string, unknown>>>();
 const compareCache = new Map<string, CacheRecord<Record<string, unknown>>>();
-
-function getOptionalGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-function supportsThinkingLevel(modelName: string): boolean {
-  return /gemini-[34]/i.test(modelName);
-}
-
-function extractGroundingSources(response: unknown): GroundingSource[] {
-  const out: GroundingSource[] = [];
-  const candidates = (response as { candidates?: Array<{ groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> } }> })?.candidates;
-  const chunks = candidates?.[0]?.groundingMetadata?.groundingChunks;
-  if (!Array.isArray(chunks)) return out;
-  for (const chunk of chunks) {
-    const uri = chunk?.web?.uri?.trim();
-    const title = chunk?.web?.title?.trim();
-    if (uri && /^https?:\/\//i.test(uri)) {
-      out.push({ title: title || uri, uri });
-    }
-  }
-  return out;
-}
-
-function mergeUniqueSources(target: GroundingSource[], incoming: GroundingSource[]): void {
-  const seen = new Set(target.map((s) => s.uri));
-  for (const src of incoming) {
-    if (!seen.has(src.uri)) {
-      seen.add(src.uri);
-      target.push(src);
-    }
-  }
-}
-
-function formatGeminiError(err: unknown, modelName: string): string {
-  const rawMessage = err instanceof Error ? err.message : String(err ?? 'Unknown Gemini API error');
-  const status = (err as { status?: number })?.status;
-  if (status === 404 || /NOT_FOUND|is not found|not supported for generateContent/i.test(rawMessage)) {
-    return `Gemini model "${modelName}" was not found for this API key. Set GEMINI_MODEL in your .env to a model enabled for your key.`;
-  }
-  if (status === 401 || status === 403 || /PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(rawMessage)) {
-    return 'Gemini API key was rejected (401/403). Verify GEMINI_API_KEY in your environment.';
-  }
-  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(rawMessage)) {
-    return 'Gemini API quota exceeded (429). Check billing or rate limits for your API key.';
-  }
-  return `Gemini API error (${modelName}): ${rawMessage.slice(0, 180)}`;
-}
 
 function slugifyEntryId(discipline: string, name: string): string {
   const normalized = name
@@ -1469,36 +1408,6 @@ async function fetchWikiSummary(
   return null;
 }
 
-function extractJsonObject(rawText: string): Record<string, unknown> | null {
-  const trimmed = rawText.trim();
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // continue
-  }
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced?.[1]) {
-    try {
-      return JSON.parse(fenced[1].trim()) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  }
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    try {
-      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
@@ -2319,48 +2228,6 @@ async function createServer() {
             ? `Active BWF World Tour partnership in ${DISCIPLINE_NAMES[discipline]}.`
             : `Active BWF World Tour competitor in ${DISCIPLINE_NAMES[discipline]}.`;
 
-      let playingStyle: string | null = null;
-      let aiError: string | undefined;
-
-      const ai = getOptionalGeminiClient();
-      if (ai) {
-        try {
-          const subjectLabel = isDoubles ? 'doubles partnership' : 'player';
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `Describe the tactical badminton playing style of ${DISCIPLINE_NAMES[discipline]} ${subjectLabel} ${name} (${resolvedCountry}) in 1-2 concise sentences.${isDoubles ? ' Mention how both partners complement each other on court.' : ''}`,
-            config: {
-              systemInstruction:
-                'You are a concise badminton analyst. Reply in 1-2 plain sentences of tactical playing style only. Do not use markdown, bullet points, headings, or JSON.',
-              tools: [{ googleSearch: {} }],
-              ...(supportsThinkingLevel(MODEL_NAME)
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          });
-
-          mergeUniqueSources(sources, extractGroundingSources(response));
-
-          const rawText = (response.text ?? '').trim();
-          const parsedJson = extractJsonObject(rawText);
-          if (parsedJson && typeof parsedJson.playingStyle === 'string' && parsedJson.playingStyle.trim()) {
-            playingStyle = parsedJson.playingStyle.trim();
-          } else if (rawText) {
-            playingStyle = rawText
-              .replace(/^```(?:\w+)?\s*|\s*```$/g, '')
-              .replace(/^(?:playing style|tactical style)\s*:\s*/i, '')
-              .replace(/\*\*/g, '')
-              .replace(/\s+/g, ' ')
-              .trim();
-          } else {
-            aiError = `Gemini model "${MODEL_NAME}" returned an empty playing style response.`;
-          }
-        } catch (err) {
-          console.error('[Gemini /api/player-profile error]', err);
-          aiError = formatGeminiError(err, MODEL_NAME);
-        }
-      }
-
       const payload = {
         name,
         discipline,
@@ -2369,8 +2236,7 @@ async function createServer() {
         summary,
         ...(partnerProfiles ? { partnerProfiles } : {}),
         tourSummary,
-        playingStyle,
-        ...(aiError ? { aiError } : {}),
+        playingStyle: null,
         careerHighRank,
         recentTournaments,
         keyRivals,
@@ -2378,12 +2244,10 @@ async function createServer() {
         fetchedAt: new Date().toISOString(),
       };
 
-      if (!aiError) {
-        profileCache.set(cacheKey, {
-          expiresAt: Date.now() + DETAIL_TTL_MS,
-          data: payload,
-        });
-      }
+      profileCache.set(cacheKey, {
+        expiresAt: Date.now() + DETAIL_TTL_MS,
+        data: payload,
+      });
 
       res.json(payload);
     } catch (err) {
@@ -2467,55 +2331,6 @@ async function createServer() {
           ? `${entryA.name} (${entryA.countryCode}, #${entryA.rank}, ${entryA.points.toLocaleString('en-US')} pts) enters with ${titlesA} title${titlesA === 1 ? '' : 's'} and ${finalsA} final${finalsA === 1 ? '' : 's'} in 2026, compared to ${entryB.name} (${entryB.countryCode}, #${entryB.rank}, ${entryB.points.toLocaleString('en-US')} pts) with ${titlesB} title${titlesB === 1 ? '' : 's'} and ${finalsB} final${finalsB === 1 ? '' : 's'}.`
           : `Comparison of ${playerA} and ${playerB} in BWF ${DISCIPLINE_NAMES[discipline]}.`;
 
-      let aiError: string | undefined;
-      const ai = getOptionalGeminiClient();
-      if (ai) {
-        try {
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: [
-              `Search for the official BWF badminton head-to-head record between ${playerA} and ${playerB} in ${DISCIPLINE_NAMES[discipline]}.`,
-              `Return ONLY valid JSON: {"overallRecord":"e.g. Player A leads 4 - 2","recentMeetings":[{"tournament":"...","year":"2026","winner":"...","score":"21-18, 21-15"}],"tacticalSummary":"2-sentence matchup summary"}`,
-            ].join('\n'),
-            config: {
-              tools: [{ googleSearch: {} }],
-              ...(supportsThinkingLevel(MODEL_NAME)
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          });
-
-          mergeUniqueSources(sources, extractGroundingSources(response));
-
-          const rawText = (response.text ?? '').trim();
-          const parsed = extractJsonObject(rawText);
-          if (parsed) {
-            if (typeof parsed.overallRecord === 'string' && parsed.overallRecord.trim()) {
-              overallRecord = parsed.overallRecord.trim();
-            }
-            if (typeof parsed.tacticalSummary === 'string' && parsed.tacticalSummary.trim()) {
-              tacticalSummary = parsed.tacticalSummary.trim();
-            }
-            if (Array.isArray(parsed.recentMeetings)) {
-              recentMeetings = parsed.recentMeetings
-                .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
-                .slice(0, 4)
-                .map((m) => ({
-                  tournament: String(m.tournament ?? 'BWF World Tour').trim(),
-                  year: String(m.year ?? '').trim(),
-                  winner: String(m.winner ?? '').trim(),
-                  score: String(m.score ?? '').trim(),
-                }));
-            }
-          } else if (rawText) {
-            tacticalSummary = truncateSentences(rawText.replace(/\*\*/g, ''), 3);
-          }
-        } catch (err) {
-          console.error('[Gemini /api/compare error]', err);
-          aiError = formatGeminiError(err, MODEL_NAME);
-        }
-      }
-
       const payload = {
         playerA,
         playerB,
@@ -2523,17 +2338,14 @@ async function createServer() {
         overallRecord,
         recentMeetings,
         tacticalSummary,
-        ...(aiError ? { aiError } : {}),
         sources,
         fetchedAt: new Date().toISOString(),
       };
 
-      if (!aiError) {
-        compareCache.set(cacheKey, {
-          expiresAt: Date.now() + DETAIL_TTL_MS,
-          data: payload,
-        });
-      }
+      compareCache.set(cacheKey, {
+        expiresAt: Date.now() + DETAIL_TTL_MS,
+        data: payload,
+      });
 
       res.json(payload);
     } catch (err) {
