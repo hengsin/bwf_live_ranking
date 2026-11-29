@@ -216,7 +216,9 @@ npm run build:android:apk:release   # Release APK -> release/android/shuttlerank
 npm run build:android:aab           # Play Store AAB -> release/android/shuttlerank-bwf-live-<version>-android.aab
 ```
 
-Compiling `.apk`/`.aab` packages locally requires **JDK 17 or 21** and the **Android SDK** (`ANDROID_HOME` set, or Android Studio installed). To open and sign in Android Studio after syncing, run `npx cap open android`.
+Compiling `.apk`/`.aab` packages locally requires **JDK 21** (required by Capacitor 8) and the **Android SDK** (`ANDROID_HOME` set, or Android Studio installed). To test in an emulator or on a device without setting up a release keystore, use `npm run build:android:apk` (automatically signed with the Android debug certificate).
+
+To sign `build:android:apk:release` / `build:android:aab`, create a keystore (`keytool -genkeypair -v -keystore shuttlerank-release.keystore -alias shuttlerank -keyalg RSA -keysize 2048 -validity 10000`) and either add a gitignored `android-signing.properties` file in the repo root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. To open and sign in Android Studio instead, run `npx cap open android`.
 
 ## License
 
