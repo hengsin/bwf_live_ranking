@@ -284,12 +284,57 @@ export function PlayerDossierDrawer({
 
             {profile && !loading && (
               <div className="space-y-6">
-                <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
-                  <p>{profile.summary}</p>
-                  <p className="text-slate-700">
-                    <span className="font-semibold text-slate-900">Tour Summary: </span>
-                    {profile.playingStyle}
-                  </p>
+                <div className="space-y-4 text-sm text-slate-600 leading-relaxed">
+                  {profile.partnerProfiles && profile.partnerProfiles.length >= 2 ? (
+                    <div className="space-y-3">
+                      {profile.partnerProfiles.map((partner) => (
+                        <div
+                          key={partner.name}
+                          className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="font-semibold text-slate-900 text-sm">
+                              {partner.name}
+                            </h4>
+                            {partner.wikiUrl && (
+                              <a
+                                href={partner.wikiUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-[#C8102E] transition-colors shrink-0"
+                              >
+                                <span>Bio</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                          <p className="text-sm text-slate-600 leading-relaxed">
+                            {partner.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p>{profile.summary}</p>
+                  )}
+                  {profile.tourSummary && (
+                    <p className="text-slate-700">
+                      <span className="font-semibold text-slate-900">Tour Summary: </span>
+                      {profile.tourSummary}
+                    </p>
+                  )}
+                  {profile.playingStyle && (
+                    <p className="text-slate-700">
+                      <span className="font-semibold text-slate-900">Playing Style: </span>
+                      {profile.playingStyle}
+                    </p>
+                  )}
+                  {profile.aiError && (
+                    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
+                      <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p>{profile.aiError}</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Recent 2026 Tournaments */}

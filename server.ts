@@ -24,7 +24,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_NAME = 'gemini-4-hydrogen';
+const MODEL_NAME = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
 const WIKI_USER_AGENT = 'ShuttleRankBWFApp/1.0 (https://shuttlerank.app; contact@shuttlerank.app)';
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -258,7 +258,7 @@ const profileCache = new Map<string, CacheRecord<Record<string, unknown>>>();
 const compareCache = new Map<string, CacheRecord<Record<string, unknown>>>();
 
 function getOptionalGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
   }
@@ -270,6 +270,50 @@ function getOptionalGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+function supportsThinkingLevel(modelName: string): boolean {
+  return /gemini-[34]/i.test(modelName);
+}
+
+function extractGroundingSources(response: unknown): GroundingSource[] {
+  const out: GroundingSource[] = [];
+  const candidates = (response as { candidates?: Array<{ groundingMetadata?: { groundingChunks?: Array<{ web?: { uri?: string; title?: string } }> } }> })?.candidates;
+  const chunks = candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return out;
+  for (const chunk of chunks) {
+    const uri = chunk?.web?.uri?.trim();
+    const title = chunk?.web?.title?.trim();
+    if (uri && /^https?:\/\//i.test(uri)) {
+      out.push({ title: title || uri, uri });
+    }
+  }
+  return out;
+}
+
+function mergeUniqueSources(target: GroundingSource[], incoming: GroundingSource[]): void {
+  const seen = new Set(target.map((s) => s.uri));
+  for (const src of incoming) {
+    if (!seen.has(src.uri)) {
+      seen.add(src.uri);
+      target.push(src);
+    }
+  }
+}
+
+function formatGeminiError(err: unknown, modelName: string): string {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? 'Unknown Gemini API error');
+  const status = (err as { status?: number })?.status;
+  if (status === 404 || /NOT_FOUND|is not found|not supported for generateContent/i.test(rawMessage)) {
+    return `Gemini model "${modelName}" was not found for this API key. Set GEMINI_MODEL in your .env to a model enabled for your key.`;
+  }
+  if (status === 401 || status === 403 || /PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(rawMessage)) {
+    return 'Gemini API key was rejected (401/403). Verify GEMINI_API_KEY in your environment.';
+  }
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(rawMessage)) {
+    return 'Gemini API quota exceeded (429). Check billing or rate limits for your API key.';
+  }
+  return `Gemini API error (${modelName}): ${rawMessage.slice(0, 180)}`;
 }
 
 function slugifyEntryId(discipline: string, name: string): string {
@@ -1308,30 +1352,121 @@ function sortEntries(entries: RankedEntry[], sortBy: string, sortDir: string): R
   });
 }
 
-async function fetchWikiSummary(title: string): Promise<{ extract: string; url: string } | null> {
+function truncateSentences(text: string, maxSentences: number): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const sentenceSplit = cleaned.match(/[^.!?]+[.!?]+/g);
+  if (sentenceSplit && sentenceSplit.length > maxSentences) {
+    return sentenceSplit.slice(0, maxSentences).join(' ').trim();
+  }
+  return cleaned;
+}
+
+async function fetchWikiSummaryDirect(
+  pageTitle: string,
+): Promise<{ title: string; extract: string; url: string } | null> {
   try {
     const res = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`,
       {
         headers: { 'User-Agent': WIKI_USER_AGENT },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(4500),
       },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
+      type?: string;
+      title?: string;
+      description?: string;
       extract?: string;
       content_urls?: { desktop?: { page?: string } };
     };
-    if (!data.extract) return null;
+    if (!data.extract || data.type === 'disambiguation') return null;
+    // Guard against unrelated homonyms (must reference badminton)
+    const combinedText = `${data.description ?? ''} ${data.extract}`;
+    if (!/badminton/i.test(combinedText)) return null;
     return {
-      extract: data.extract,
+      title: data.title || pageTitle,
+      extract: data.extract.replace(/\s+/g, ' ').trim(),
       url:
         data.content_urls?.desktop?.page ||
-        `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+        `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`,
     };
   } catch {
     return null;
   }
+}
+
+async function fetchWikiSummary(
+  rawTitle: string,
+): Promise<{ title: string; extract: string; url: string } | null> {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return null;
+
+  // Build candidate page titles handling Western vs. East/Southeast Asian surname-first order
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const candidates: string[] = [trimmed];
+  if (tokens.length >= 2) {
+    // e.g. "Zi Yu Low" -> "Low Zi Yu", "Pearly Tan" -> "Tan Pearly"
+    const lastFirst = [tokens[tokens.length - 1], ...tokens.slice(0, -1)].join(' ');
+    candidates.push(lastFirst);
+    if (tokens.length >= 3) {
+      // e.g. "Low Zi Yu" -> "Zi Yu Low"
+      const firstLast = [...tokens.slice(1), tokens[0]].join(' ');
+      candidates.push(firstLast);
+    }
+  }
+  candidates.push(`${trimmed} (badminton)`);
+
+  const uniqueCandidates = [...new Set(candidates)];
+  for (const cand of uniqueCandidates) {
+    const hit = await fetchWikiSummaryDirect(cand);
+    if (hit) return hit;
+  }
+
+  // Fallback: Wikipedia search scoped to badminton, verifying token overlap with the player name
+  try {
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${trimmed} badminton`)}&srlimit=3&format=json`;
+    const sRes = await fetch(searchUrl, {
+      headers: { 'User-Agent': WIKI_USER_AGENT },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!sRes.ok) return null;
+    const sJson = (await sRes.json()) as {
+      query?: { search?: Array<{ title?: string }> };
+    };
+    const nameTokens = trimmed
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+
+    for (const item of sJson.query?.search ?? []) {
+      const hitTitle = item.title?.trim();
+      if (!hitTitle) continue;
+      const cleanTitleTokens = hitTitle
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\(.*?\)/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 2);
+
+      const overlapCount = nameTokens.filter((t) => cleanTitleTokens.includes(t)).length;
+      const minRequired = Math.min(2, nameTokens.length);
+      if (overlapCount < minRequired) continue;
+
+      const bio = await fetchWikiSummaryDirect(hitTitle);
+      if (bio) return bio;
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return null;
 }
 
 function extractJsonObject(rawText: string): Record<string, unknown> | null {
@@ -2072,9 +2207,34 @@ async function createServer() {
         findMatchingEntry(name, topList) ?? findMatchingEntry(name, wikiEntries) ?? null;
       const top50 = topList;
 
-      const wikiTitles = matchedEntry?.wikiTitles?.length
-        ? matchedEntry.wikiTitles
-        : name.split('/').map((s) => s.trim()).filter(Boolean);
+      const isDoubles =
+        discipline === 'MD' || discipline === 'WD' || discipline === 'XD' || name.includes('/');
+      const partnerNames = name
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const resolvedCountry = COUNTRY_NAMES[countryCode] ?? countryName ?? countryCode;
+
+      // Align matched Wikipedia titles to the same order as partnerNames
+      const entryWikiTitles = matchedEntry?.wikiTitles ?? [];
+      const resolveWikiTitleForPartner = (partner: string, idx: number): string => {
+        if (entryWikiTitles.length === 0) return partner;
+        const partnerTokens = partner
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((t) => t.length >= 2);
+        const bestMatch = entryWikiTitles.find((wt) => {
+          const wtLower = wt
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          return partnerTokens.some((tok) => wtLower.includes(tok));
+        });
+        return bestMatch ?? entryWikiTitles[idx] ?? partner;
+      };
 
       const sources: GroundingSource[] = [
         {
@@ -2083,12 +2243,54 @@ async function createServer() {
         },
       ];
 
-      const extracts: string[] = [];
-      for (const title of wikiTitles.slice(0, 2)) {
-        const bio = await fetchWikiSummary(title);
+      let summary = '';
+      let partnerProfiles: Array<{ name: string; summary: string; wikiUrl?: string }> | undefined;
+
+      if (isDoubles && partnerNames.length >= 2) {
+        const pairNames = partnerNames.slice(0, 2);
+        const bios = await Promise.all(
+          pairNames.map(async (partner, idx) => {
+            const preferredTitle = resolveWikiTitleForPartner(partner, idx);
+            const primary = await fetchWikiSummary(preferredTitle);
+            if (primary) return primary;
+            if (preferredTitle !== partner) {
+              return fetchWikiSummary(partner);
+            }
+            return null;
+          }),
+        );
+
+        partnerProfiles = pairNames.map((partner, idx) => {
+          const bio = bios[idx];
+          const otherPartner = pairNames[idx === 0 ? 1 : 0];
+          if (bio) {
+            sources.push({ title: `${bio.title} — Wikipedia`, uri: bio.url });
+            return {
+              name: partner,
+              summary: truncateSentences(bio.extract, 2),
+              wikiUrl: bio.url,
+            };
+          }
+          return {
+            name: partner,
+            summary: `${partner} represents ${resolvedCountry} in BWF ${DISCIPLINE_NAMES[discipline]} alongside partner ${otherPartner}.`,
+          };
+        });
+
+        const foundBiosCount = bios.filter(Boolean).length;
+        if (foundBiosCount === 0) {
+          summary = `${pairNames[0]} and ${pairNames[1]} represent ${resolvedCountry} together in BWF ${DISCIPLINE_NAMES[discipline]} international competition.`;
+        } else {
+          summary = partnerProfiles.map((p) => p.summary).join(' ');
+        }
+      } else {
+        const singleTitle = entryWikiTitles[0] ?? name;
+        const bio = (await fetchWikiSummary(singleTitle)) ?? (singleTitle !== name ? await fetchWikiSummary(name) : null);
         if (bio) {
-          extracts.push(bio.extract);
-          sources.push({ title: `${title} — Wikipedia`, uri: bio.url });
+          sources.push({ title: `${bio.title} — Wikipedia`, uri: bio.url });
+          summary = truncateSentences(bio.extract, 3);
+        } else {
+          summary = `${name} represents ${resolvedCountry} in BWF ${DISCIPLINE_NAMES[discipline]} international competition.`;
         }
       }
 
@@ -2110,48 +2312,65 @@ async function createServer() {
         .slice(0, 3)
         .map((e) => e.name);
 
-      let summary =
-        extracts.length > 0
-          ? extracts.join(' ')
-          : `${name} represents ${COUNTRY_NAMES[countryCode] ?? countryName ?? countryCode} in BWF ${DISCIPLINE_NAMES[discipline]} international competition.`;
-
-      let playingStyle =
+      const tourSummary =
         matchedEntry && (matchedEntry.seasonTitles > 0 || matchedEntry.seasonFinals > 0)
           ? `Recorded ${matchedEntry.seasonTitles} title${matchedEntry.seasonTitles === 1 ? '' : 's'}, ${matchedEntry.seasonFinals} runner-up finish${matchedEntry.seasonFinals === 1 ? '' : 'es'}, and ${matchedEntry.seasonSemis} semifinal appearance${matchedEntry.seasonSemis === 1 ? '' : 's'} on the 2026 BWF World Tour.`
-          : `Active BWF World Tour competitor in ${DISCIPLINE_NAMES[discipline]}.`;
+          : isDoubles
+            ? `Active BWF World Tour partnership in ${DISCIPLINE_NAMES[discipline]}.`
+            : `Active BWF World Tour competitor in ${DISCIPLINE_NAMES[discipline]}.`;
+
+      let playingStyle: string | null = null;
+      let aiError: string | undefined;
 
       const ai = getOptionalGeminiClient();
       if (ai) {
         try {
+          const subjectLabel = isDoubles ? 'doubles partnership' : 'player';
           const response = await ai.models.generateContent({
             model: MODEL_NAME,
-            contents: `Provide a 1-sentence tactical playing style description for BWF badminton ${DISCIPLINE_NAMES[discipline]} competitor ${name} (${countryName || countryCode}). Return ONLY JSON: {"playingStyle": "..."}`,
+            contents: `Describe the tactical badminton playing style of ${DISCIPLINE_NAMES[discipline]} ${subjectLabel} ${name} (${resolvedCountry}) in 1-2 concise sentences.${isDoubles ? ' Mention how both partners complement each other on court.' : ''}`,
             config: {
+              systemInstruction:
+                'You are a concise badminton analyst. Reply in 1-2 plain sentences of tactical playing style only. Do not use markdown, bullet points, headings, or JSON.',
               tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              ...(supportsThinkingLevel(MODEL_NAME)
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
             },
           });
-          const parsed = extractJsonObject(response.text ?? '');
-          if (parsed && typeof parsed.playingStyle === 'string' && parsed.playingStyle.trim()) {
-            playingStyle = parsed.playingStyle.trim();
-          }
-        } catch {
-          // Keep verified live bio + BWF World Tour summary
-        }
-      }
 
-      const sentenceSplit = summary.match(/[^.!?]+[.!?]+/g);
-      if (sentenceSplit && sentenceSplit.length > 3) {
-        summary = sentenceSplit.slice(0, 3).join(' ').trim();
+          mergeUniqueSources(sources, extractGroundingSources(response));
+
+          const rawText = (response.text ?? '').trim();
+          const parsedJson = extractJsonObject(rawText);
+          if (parsedJson && typeof parsedJson.playingStyle === 'string' && parsedJson.playingStyle.trim()) {
+            playingStyle = parsedJson.playingStyle.trim();
+          } else if (rawText) {
+            playingStyle = rawText
+              .replace(/^```(?:\w+)?\s*|\s*```$/g, '')
+              .replace(/^(?:playing style|tactical style)\s*:\s*/i, '')
+              .replace(/\*\*/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+          } else {
+            aiError = `Gemini model "${MODEL_NAME}" returned an empty playing style response.`;
+          }
+        } catch (err) {
+          console.error('[Gemini /api/player-profile error]', err);
+          aiError = formatGeminiError(err, MODEL_NAME);
+        }
       }
 
       const payload = {
         name,
         discipline,
         countryCode,
-        countryName: COUNTRY_NAMES[countryCode] ?? countryName ?? countryCode,
+        countryName: resolvedCountry,
         summary,
+        ...(partnerProfiles ? { partnerProfiles } : {}),
+        tourSummary,
         playingStyle,
+        ...(aiError ? { aiError } : {}),
         careerHighRank,
         recentTournaments,
         keyRivals,
@@ -2159,10 +2378,12 @@ async function createServer() {
         fetchedAt: new Date().toISOString(),
       };
 
-      profileCache.set(cacheKey, {
-        expiresAt: Date.now() + DETAIL_TTL_MS,
-        data: payload,
-      });
+      if (!aiError) {
+        profileCache.set(cacheKey, {
+          expiresAt: Date.now() + DETAIL_TTL_MS,
+          data: payload,
+        });
+      }
 
       res.json(payload);
     } catch (err) {
@@ -2246,6 +2467,7 @@ async function createServer() {
           ? `${entryA.name} (${entryA.countryCode}, #${entryA.rank}, ${entryA.points.toLocaleString('en-US')} pts) enters with ${titlesA} title${titlesA === 1 ? '' : 's'} and ${finalsA} final${finalsA === 1 ? '' : 's'} in 2026, compared to ${entryB.name} (${entryB.countryCode}, #${entryB.rank}, ${entryB.points.toLocaleString('en-US')} pts) with ${titlesB} title${titlesB === 1 ? '' : 's'} and ${finalsB} final${finalsB === 1 ? '' : 's'}.`
           : `Comparison of ${playerA} and ${playerB} in BWF ${DISCIPLINE_NAMES[discipline]}.`;
 
+      let aiError: string | undefined;
       const ai = getOptionalGeminiClient();
       if (ai) {
         try {
@@ -2257,10 +2479,16 @@ async function createServer() {
             ].join('\n'),
             config: {
               tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              ...(supportsThinkingLevel(MODEL_NAME)
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
             },
           });
-          const parsed = extractJsonObject(response.text ?? '');
+
+          mergeUniqueSources(sources, extractGroundingSources(response));
+
+          const rawText = (response.text ?? '').trim();
+          const parsed = extractJsonObject(rawText);
           if (parsed) {
             if (typeof parsed.overallRecord === 'string' && parsed.overallRecord.trim()) {
               overallRecord = parsed.overallRecord.trim();
@@ -2279,9 +2507,12 @@ async function createServer() {
                   score: String(m.score ?? '').trim(),
                 }));
             }
+          } else if (rawText) {
+            tacticalSummary = truncateSentences(rawText.replace(/\*\*/g, ''), 3);
           }
-        } catch {
-          // Keep verified live comparison
+        } catch (err) {
+          console.error('[Gemini /api/compare error]', err);
+          aiError = formatGeminiError(err, MODEL_NAME);
         }
       }
 
@@ -2292,14 +2523,17 @@ async function createServer() {
         overallRecord,
         recentMeetings,
         tacticalSummary,
+        ...(aiError ? { aiError } : {}),
         sources,
         fetchedAt: new Date().toISOString(),
       };
 
-      compareCache.set(cacheKey, {
-        expiresAt: Date.now() + DETAIL_TTL_MS,
-        data: payload,
-      });
+      if (!aiError) {
+        compareCache.set(cacheKey, {
+          expiresAt: Date.now() + DETAIL_TTL_MS,
+          data: payload,
+        });
+      }
 
       res.json(payload);
     } catch (err) {

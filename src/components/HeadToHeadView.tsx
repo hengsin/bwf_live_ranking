@@ -378,6 +378,13 @@ export function HeadToHeadView({
                     {h2h.tacticalSummary}
                   </p>
 
+                  {h2h.aiError && (
+                    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
+                      <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p>{h2h.aiError}</p>
+                    </div>
+                  )}
+
                   {h2h.recentMeetings.length > 0 && (
                     <div className="space-y-2">
                       <p className="text-xs font-medium text-slate-500">
