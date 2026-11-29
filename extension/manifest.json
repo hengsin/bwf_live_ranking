@@ -22,11 +22,10 @@
     "storage"
   ],
   "host_permissions": [
-    "https://badmintonpeople.com/*",
-    "https://en.wikipedia.org/*",
-    "https://corporate.bwfbadminton.com/*",
-    "https://bwfbadminton.com/*",
-    "https://en.badminton-navi.net/*"
+    "https://*.badmintonpeople.com/*",
+    "https://*.wikipedia.org/*",
+    "https://*.bwfbadminton.com/*",
+    "https://*.badminton-navi.net/*"
   ],
   "background": {
     "service_worker": "background.js",

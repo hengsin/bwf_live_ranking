@@ -812,7 +812,7 @@ async function loadBadmintonPeopleRankings(
   }
 
   badmintonPeoplePromise = (async () => {
-    const res = await fetch('https://badmintonpeople.com/world-rankings/', {
+    const res = await fetch('https://www.badmintonpeople.com/world-rankings/', {
       headers: { 'User-Agent': BROWSER_USER_AGENT },
       signal: AbortSignal.timeout(10000),
     });
@@ -1841,7 +1841,7 @@ export function handleRankings(
             },
             {
               title: 'BWF World Rankings & Live Match Results',
-              uri: 'https://badmintonpeople.com/world-rankings/',
+              uri: 'https://www.badmintonpeople.com/world-rankings/',
             },
           ],
         });
@@ -2093,7 +2093,7 @@ export function handleRankings(
           },
           {
             title: `BadmintonPeople ${DISCIPLINE_NAMES[discipline]} Top 100`,
-            uri: 'https://badmintonpeople.com/world-rankings/',
+            uri: 'https://www.badmintonpeople.com/world-rankings/',
           },
           {
             title: 'BWF Ranking Archive (Wikipedia)',
@@ -2368,7 +2368,7 @@ export function handlePlayerProfile(
         if (matchedEntry?.profileSlug) {
           sources.push({
             title: 'BadmintonPeople Match History',
-            uri: `https://badmintonpeople.com${matchedEntry.profileSlug}`,
+            uri: `https://www.badmintonpeople.com${matchedEntry.profileSlug}`,
           });
         }
       }
@@ -2460,7 +2460,7 @@ export function handleCompare(
         },
         {
           title: `BadmintonPeople ${DISCIPLINE_NAMES[discipline]} Rankings`,
-          uri: 'https://badmintonpeople.com/world-rankings/',
+          uri: 'https://www.badmintonpeople.com/world-rankings/',
         },
       ];
 

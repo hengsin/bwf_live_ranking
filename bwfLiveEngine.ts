@@ -1675,7 +1675,7 @@ async function discoverBadmintonPeopleCurrentWeekTournaments(
   window: TournamentWeekWindow,
 ): Promise<BadmintonPeopleTournamentCard[]> {
   try {
-    const res = await fetch('https://badmintonpeople.com/badminton-tournaments/', {
+    const res = await fetch('https://www.badmintonpeople.com/badminton-tournaments/', {
       headers: { 'User-Agent': BROWSER_USER_AGENT },
       signal: AbortSignal.timeout(8000),
     });
@@ -1746,7 +1746,7 @@ async function fetchBadmintonPeopleTournamentMatches(
   };
 
   try {
-    const res = await fetch(`https://badmintonpeople.com${slugPath}`, {
+    const res = await fetch(`https://www.badmintonpeople.com${slugPath}`, {
       headers: { 'User-Agent': BROWSER_USER_AGENT },
       signal: AbortSignal.timeout(9000),
     });
@@ -2250,7 +2250,7 @@ async function fetchSinglePlayerTenthBestFloor(
 
   const promise = (async (): Promise<PlayerFloorResult> => {
     try {
-      const profileUrl = `https://badmintonpeople.com${req.profileSlug}`;
+      const profileUrl = `https://www.badmintonpeople.com${req.profileSlug}`;
       const res = await fetch(profileUrl, {
         headers: { 'User-Agent': BROWSER_USER_AGENT },
         signal: AbortSignal.timeout(7500),
@@ -2956,7 +2956,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           `https://bwfbadminton.com/tournament/${slug}/results/${window.todayIso}`;
 
         const sourceUrl = item.bpCard
-          ? `https://badmintonpeople.com${item.bpCard.slugPath}`
+          ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
           : item.wikiEv?.drawPageTitle
             ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
             : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
