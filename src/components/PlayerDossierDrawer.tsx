@@ -21,6 +21,7 @@ import {
   getCountryDisplayName,
   getCountryFlag,
 } from '../utils/countries';
+import { apiFetch } from '../utils/apiFetch';
 
 interface PlayerDossierDrawerProps {
   entry: RankedEntry | null;
@@ -68,7 +69,7 @@ export function PlayerDossierDrawer({
     setError(null);
     setProfile(null);
 
-    fetch('/api/player-profile', {
+    apiFetch('/api/player-profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,

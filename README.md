@@ -156,14 +156,47 @@ rankings are unofficial and provided for informational purposes only.
 
 ## Scripts
 
-| Script            | Description                                  |
-| ----------------- | -------------------------------------------- |
-| `npm run dev`     | Start the Express server with Vite HMR.      |
-| `npm run build`   | Build the client bundle into `dist/`.        |
-| `npm start`       | Run the server (serve `dist/` in production).|
-| `npm run preview` | Preview the Vite production build.           |
-| `npm run lint`    | Type-check with `tsc --noEmit`.              |
-| `npm run clean`   | Remove `dist/` and generated server output.  |
+| Script                      | Description                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `npm run dev`               | Start the Express server with Vite HMR.                                       |
+| `npm run build`             | Build the web client bundle into `dist/`.                                     |
+| `npm start`                 | Run the server (serve `dist/` in production).                                 |
+| `npm run preview`           | Preview the Vite production build.                                            |
+| `npm run dev:desktop`       | Build embedded server and launch the Electron desktop app locally.            |
+| `npm run build:desktop:linux` | Package standalone Linux desktop builds (`AppImage`, `tar.gz`) in `release/desktop/`. |
+| `npm run build:desktop:win` | Package standalone Windows desktop builds (`nsis`, `zip`) in `release/desktop/`. |
+| `npm run build:desktop:mac` | Package standalone macOS arm64 disk image (`dmg`) in `release/desktop/`.      |
+| `npm run build:desktop:mac:zip` | Package standalone macOS arm64 archive (`zip`) in `release/desktop/`.     |
+| `npm run build:extension`   | Build unpacked Chrome Extension (Manifest V3) into `dist-extension/`.         |
+| `npm run build:extension:zip` | Build and zip Chrome Extension into `release/extension/shuttlerank-chrome-extension.zip`. |
+| `npm run lint`              | Type-check with `tsc --noEmit`.                                               |
+| `npm run clean`             | Remove `dist/`, `dist-desktop/`, `dist-extension/`, and `release/`.           |
+
+## Optional Desktop & Chrome Extension Builds
+
+### Standalone Desktop (Electron)
+
+The desktop target bundles the web UI (`dist/`) and an embedded local Express server (`dist-desktop/server.cjs`) into a self-contained Electron application:
+
+```bash
+npm run build:desktop:linux    # Linux x64 (AppImage + tar.gz)
+npm run build:desktop:win      # Windows x64 (NSIS installer + zip)
+npm run build:desktop:mac      # macOS arm64 (DMG)
+npm run build:desktop:mac:zip  # macOS arm64 (ZIP)
+```
+
+Artifacts are written to `release/desktop/`. Note that building a macOS `.dmg` requires running on macOS (`hdiutil`), while `build:desktop:mac:zip` produces the macOS arm64 `.zip` archive directly.
+
+### Chrome Extension (Manifest V3)
+
+The Chrome extension target runs the full BWF Live Rankings engine directly inside its Manifest V3 background service worker (no separate backend server required) and supports both toolbar popup and Chrome Side Panel modes:
+
+```bash
+npm run build:extension        # Unpacked extension -> dist-extension/
+npm run build:extension:zip    # Packaged ZIP -> release/extension/shuttlerank-chrome-extension.zip
+```
+
+To test unpacked in Chrome, open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `dist-extension/`.
 
 ## License
 

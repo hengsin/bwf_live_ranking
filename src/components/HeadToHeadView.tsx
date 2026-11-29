@@ -12,6 +12,7 @@ import {
   getCountryDisplayName,
   getCountryFlag,
 } from '../utils/countries';
+import { apiFetch } from '../utils/apiFetch';
 
 const DETAIL_IMAGE_PATH = '/src/assets/images/bwf_shuttle_detail_1795925425321.jpg';
 
@@ -50,7 +51,7 @@ export function HeadToHeadView({
     setError(null);
     setH2h(null);
     try {
-      const res = await fetch('/api/compare', {
+      const res = await apiFetch('/api/compare', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal,

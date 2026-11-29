@@ -1,14 +1,24 @@
 {
-  "name": "react-example",
+  "name": "shuttlerank-bwf-live",
+  "description": "Live Badminton World Federation (BWF) rankings dashboard across all five disciplines.",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "build:desktop:prep": "npm run build && node scripts/build-desktop-server.mjs",
+    "dev:desktop": "npm run build:desktop:prep && electron .",
+    "build:desktop:linux": "npm run build:desktop:prep && electron-builder --linux --x64 --config electron-builder.yml",
+    "build:desktop:win": "npm run build:desktop:prep && electron-builder --win --x64 --config electron-builder.yml",
+    "build:desktop:mac": "npm run build:desktop:prep && electron-builder --mac dmg --arm64 --config electron-builder.yml",
+    "build:desktop:mac:zip": "npm run build:desktop:prep && electron-builder --mac zip --arm64 --config electron-builder.yml",
+    "build:extension": "node scripts/build-extension.mjs",
+    "build:extension:zip": "npm run build:extension && node scripts/zip-dir.mjs dist-extension release/extension/shuttlerank-chrome-extension.zip",
+    "clean": "rm -rf dist dist-desktop dist-extension release server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -23,14 +33,16 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

@@ -1,0 +1,55 @@
+appId: app.shuttlerank.bwf
+productName: ShuttleRank
+copyright: Copyright (C) 2026 ShuttleRank
+
+directories:
+  output: release/desktop
+  buildResources: desktop/icons
+
+files:
+  - dist/**/*
+  - dist-desktop/**/*
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - desktop/icons/icon.png
+  - package.json
+  - "!**/node_modules/**"
+
+asar: true
+
+linux:
+  icon: desktop/icons/icon.png
+  category: Sports
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: tar.gz
+      arch:
+        - x64
+  artifactName: "${name}-${version}-linux-${arch}.${ext}"
+
+win:
+  icon: desktop/icons/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: "${name}-${version}-win-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+mac:
+  icon: desktop/icons/icon.icns
+  category: public.app-category.sports
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  artifactName: "${name}-${version}-mac-${arch}.${ext}"

@@ -18,6 +18,7 @@ import type {
   WatchlistItem,
   WorkspaceView,
 } from './types/rankings';
+import { apiFetch } from './utils/apiFetch';
 
 const WATCHLIST_STORAGE_KEY = 'shuttlerank_bwf_watchlist_v1';
 const PAGE_SIZE_STORAGE_KEY = 'shuttlerank_bwf_pagesize_v1';
@@ -103,7 +104,7 @@ export default function App() {
   const fetchCurrentWeekTournaments = useCallback(async (forceRefresh = false) => {
     setWeekLoading(true);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/tournaments/current-week${forceRefresh ? '?refresh=true' : ''}`,
       );
       if (res.ok) {
@@ -159,7 +160,7 @@ export default function App() {
           ...(paramsObj.forceRefresh ? { refresh: 'true' } : {}),
         });
 
-        const response = await fetch(`/api/rankings?${params.toString()}`, {
+        const response = await apiFetch(`/api/rankings?${params.toString()}`, {
           signal: controller.signal,
         });
         const payload = await response.json();
