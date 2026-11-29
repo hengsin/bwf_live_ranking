@@ -20,9 +20,9 @@ before the next BWF update.
 - **Search, country filter, active-player filter, sorting and pagination** —
   all handled server-side.
 - **Player dossier** — form, ranking history, peak rank, recent results and
-  AI-generated notes for the selected player.
+  AI-generated notes for the selected player (when a Gemini API key is set).
 - **Head-to-head comparison** — side-by-side record and AI-generated analysis
-  for any two players in a discipline.
+  for any two players in a discipline (when a Gemini API key is set).
 - **Watchlist** — pin players across disciplines; persisted in `localStorage`.
 - Responsive, keyboard-friendly UI with a light editorial theme.
 
@@ -32,7 +32,7 @@ before the next BWF update.
 | --------- | ------------------------------------------------------- |
 | Frontend  | React 19, TypeScript, Tailwind CSS 4, Motion, Lucide     |
 | Backend   | Node.js, Express 4, Vite (dev middleware / prod build)  |
-| AI        | Google Gemini via `@google/genai`                        |
+| AI        | Google Gemini via `@google/genai` (optional)             |
 | Tooling   | Vite 8, tsx, TypeScript, Bun or npm                     |
 
 The Express server doubles as the API and the SPA host: in development it mounts
@@ -44,40 +44,75 @@ Vite as middleware, and in production it serves the static `dist/` build.
 
 - **Node.js 22.18+** (or 24 LTS) — the server runs TypeScript directly via
   Node's built-in type stripping. Bun 1.2+ also works.
-- A **Gemini API key** for the AI-assisted player dossier and head-to-head
-  analysis. The rankings themselves work without it.
+- **Optional:** a Gemini API key to enable the AI-assisted player dossier and
+  head-to-head analysis. Without it the app runs normally and falls back to
+  locally computed BWF statistics and bio text for those sections.
 
-### Install and run
+### Clone and install
 
 ```bash
 git clone git@github.com:hengsin/bwf_live_ranking.git
 cd bwf_live_ranking
 
-# npm install  (or: bun install)
-npm install
-
-cp .env.example .env
-# edit .env and set GEMINI_API_KEY
-
-npm run dev
+npm install        # or: bun install
 ```
 
-Open <http://localhost:3000>.
-
-### Production build
+### Configure (optional)
 
 ```bash
-npm run build
-NODE_ENV=production npm start
+cp .env.example .env
+# edit .env and set GEMINI_API_KEY=... to enable the AI features
 ```
 
-The server listens on `0.0.0.0:$PORT` (default `3000`).
+### Run in development
+
+The dev server mounts Vite in middleware mode, so the API and the UI are served
+from a single port with hot module replacement.
+
+```bash
+npm run dev        # or: bun run dev
+```
+
+Open <http://localhost:3000>. To use another port:
+
+```bash
+PORT=8080 npm run dev
+```
+
+### Build and run in production
+
+```bash
+# optional: type-check before building
+npm run lint
+
+# build the client bundle into dist/
+npm run build
+
+# serve the built SPA and API
+NODE_ENV=production PORT=3000 npm start
+```
+
+With Bun, the equivalent production start is:
+
+```bash
+NODE_ENV=production PORT=3000 bun server.ts
+```
+
+The server listens on `0.0.0.0:$PORT` (default `3000`). If `dist/` is missing,
+the production server responds with `404 Build output not found. Run npm run
+build first.`
+
+### Clean build output
+
+```bash
+npm run clean      # removes dist/ and any generated server output
+```
 
 ## Environment variables
 
 | Variable         | Required | Description                                                        |
 | ---------------- | -------- | ------------------------------------------------------------------ |
-| `GEMINI_API_KEY` | For AI   | API key used for player dossiers and head-to-head analysis.        |
+| `GEMINI_API_KEY` | No       | Optional. Enables AI-generated player dossiers and head-to-head analysis. When unset, the app falls back to locally computed statistics and bio text. |
 | `PORT`           | No       | HTTP port, default `3000`.                                          |
 | `APP_URL`        | No       | Public URL of the deployment, used for self-referential links.     |
 | `NODE_ENV`       | No       | Set to `production` to serve the built SPA instead of Vite dev.    |
