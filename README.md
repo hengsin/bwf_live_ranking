@@ -169,7 +169,7 @@ rankings are unofficial and provided for informational purposes only.
 | `npm run build:desktop:mac` | Package standalone macOS arm64 disk image (`dmg`) in `release/desktop/`.      |
 | `npm run build:desktop:mac:zip` | Package standalone macOS arm64 archive (`zip`) in `release/desktop/`.     |
 | `npm run build:extension`   | Build unpacked Chrome Extension (Manifest V3) into `dist-extension/`.         |
-| `npm run build:extension:zip` | Build and zip Chrome Extension into `release/extension/shuttlerank-chrome-extension.zip`. |
+| `npm run build:extension:zip` | Build and zip Chrome Extension into `release/extension/shuttlerank-chrome-extension-<version>.zip`. |
 | `npm run lint`              | Type-check with `tsc --noEmit`.                                               |
 | `npm run clean`             | Remove `dist/`, `dist-desktop/`, `dist-extension/`, and `release/`.           |
 
@@ -196,7 +196,7 @@ The Chrome extension target runs the full BWF Live Rankings engine directly insi
 
 ```bash
 npm run build:extension        # Unpacked extension -> dist-extension/
-npm run build:extension:zip    # Packaged ZIP -> release/extension/shuttlerank-chrome-extension.zip
+npm run build:extension:zip    # Packaged ZIP -> release/extension/shuttlerank-chrome-extension-<version>.zip
 ```
 
 To test unpacked in Chrome, open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `dist-extension/`.

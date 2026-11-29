@@ -32,8 +32,13 @@ await esbuild.build({
   minify: true,
 });
 
-// 3. Copy manifest.json and extension icons into dist-extension/
-fs.copyFileSync(path.join(extSrcDir, 'manifest.json'), path.join(outDir, 'manifest.json'));
+// 3. Copy manifest.json (synced with package.json version) and extension icons into dist-extension/
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(extSrcDir, 'manifest.json'), 'utf8'));
+if (pkg.version) {
+  manifest.version = String(pkg.version);
+}
+fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 const iconsSrc = path.join(extSrcDir, 'icons');
 const iconsOut = path.join(outDir, 'icons');
 if (fs.existsSync(iconsSrc)) {

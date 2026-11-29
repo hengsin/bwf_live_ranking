@@ -9,8 +9,12 @@ if (!sourceArg || !outputArg) {
   process.exit(1);
 }
 
+const rootDir = path.resolve(import.meta.dirname, '..');
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const resolvedOutputArg = outputArg.replaceAll('{version}', String(pkg.version || '0.0.0'));
+
 const sourceDir = path.resolve(sourceArg);
-const outputZip = path.resolve(outputArg);
+const outputZip = path.resolve(resolvedOutputArg);
 
 if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
   console.error(`Source directory does not exist: ${sourceDir}`);

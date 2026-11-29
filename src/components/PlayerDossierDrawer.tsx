@@ -3,6 +3,8 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Minus,
   Scale,
@@ -47,6 +49,7 @@ export function PlayerDossierDrawer({
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showOutsideTop10, setShowOutsideTop10] = useState(false);
 
   useEffect(() => {
     if (!entry) return;
@@ -68,6 +71,7 @@ export function PlayerDossierDrawer({
     setLoading(true);
     setError(null);
     setProfile(null);
+    setShowOutsideTop10(false);
 
     apiFetch('/api/player-profile', {
       method: 'POST',
@@ -78,6 +82,8 @@ export function PlayerDossierDrawer({
         discipline,
         countryCode: entry.countryCode,
         countryName: entry.countryName,
+        officialPoints: entry.officialPoints ?? entry.points,
+        points: entry.points,
       }),
     })
       .then(async (res) => {
@@ -245,6 +251,278 @@ export function PlayerDossierDrawer({
                     {rankAbove.name}
                   </span>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Live Points Breakdown (Best 10 of 52 Weeks) */}
+          {(loading || (profile?.liveBreakdown && profile.liveBreakdown.items.length > 0)) && (
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Live Points Breakdown
+                </h3>
+                {profile?.liveBreakdown && (
+                  <span className="text-xs text-slate-500 font-mono tabular-nums shrink-0">
+                    Best {profile.liveBreakdown.countedSlots} of 52 wks
+                    {profile.liveBreakdown.tournamentsCount
+                      ? ` · ${profile.liveBreakdown.tournamentsCount} played`
+                      : ''}
+                  </span>
+                )}
+              </div>
+
+              {loading && !profile && (
+                <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+                  <div className="h-9 w-full rounded-lg bg-slate-100 animate-pulse" />
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="h-10 w-full rounded-lg bg-slate-100/80 animate-pulse" />
+                  ))}
+                </div>
+              )}
+
+              {profile?.liveBreakdown && !loading && (() => {
+                const bd = profile.liveBreakdown;
+                const countedItems = bd.items.filter(
+                  (i) => i.status === 'counted' || i.status === 'live-in',
+                );
+                const droppedItems = bd.items.filter(
+                  (i) => i.status === 'expiring' || i.status === 'replaced',
+                );
+                const outsideItems = bd.items.filter((i) => i.status === 'outside-top10');
+
+                return (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                    {/* Official -> Live Delta -> Live Total formula bar */}
+                    <div className="grid grid-cols-3 divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/70">
+                      <div className="px-3.5 py-2.5">
+                        <p className="text-[11px] text-slate-500">Official</p>
+                        <p className="font-mono text-sm font-semibold tabular-nums text-slate-800">
+                          {formatPoints(bd.officialPoints)}
+                        </p>
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <p className="text-[11px] text-slate-500">This Week</p>
+                        <p
+                          className={`font-mono text-sm font-semibold tabular-nums ${
+                            bd.projectedDelta > 0
+                              ? 'text-emerald-700'
+                              : bd.projectedDelta < 0
+                                ? 'text-[#C8102E]'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {bd.projectedDelta > 0
+                            ? `+${formatPoints(bd.projectedDelta)}`
+                            : bd.projectedDelta < 0
+                              ? formatPoints(bd.projectedDelta)
+                              : '0'}
+                        </p>
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <p className="text-[11px] text-slate-500">Live Total</p>
+                        <p className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                          {formatPoints(bd.livePoints)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Active Counted Tournaments */}
+                    <div className="divide-y divide-slate-100">
+                      {countedItems.map((item, idx) => {
+                        const isLiveIn = item.status === 'live-in';
+                        return (
+                          <div
+                            key={`counted-${item.tournament}-${idx}`}
+                            className={`px-3.5 py-2.5 flex items-start justify-between gap-3 text-sm ${
+                              isLiveIn
+                                ? 'bg-emerald-50/50 border-l-2 border-l-emerald-600'
+                                : ''
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span className="font-mono text-[11px] tabular-nums text-slate-400 w-5 pt-0.5 shrink-0">
+                                {item.isEstimated ? '·' : `#${idx + 1}`}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {item.url && !item.isEstimated ? (
+                                    <a
+                                      href={item.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-medium text-slate-900 hover:text-[#C8102E] truncate transition-colors"
+                                    >
+                                      {item.tournament}
+                                    </a>
+                                  ) : (
+                                    <span
+                                      className={`truncate ${
+                                        item.isEstimated
+                                          ? 'font-medium text-slate-700 italic'
+                                          : 'font-medium text-slate-900'
+                                      }`}
+                                    >
+                                      {item.tournament}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5">
+                                  <span>{item.level}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{item.round}</span>
+                                  {item.date && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-mono text-[11px] tabular-nums">
+                                        {formatPeakDate(item.date)}
+                                      </span>
+                                    </>
+                                  )}
+                                </p>
+                                {item.note && (
+                                  <p
+                                    className={`text-[11px] mt-0.5 ${
+                                      isLiveIn ? 'text-emerald-700 font-medium' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {item.note}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap pt-0.5 shrink-0 ${
+                                isLiveIn ? 'text-emerald-700' : 'text-slate-900'
+                              }`}
+                            >
+                              {formatPoints(item.points)}
+                            </span>
+                          </div>
+                        );
+                      })}
+
+                      {/* Minor reconciliation adjustment if BWF prize-tier / V5-V6 differs */}
+                      {bd.reconciliationDelta !== 0 && (
+                        <div className="px-3.5 py-2 flex items-center justify-between gap-3 text-xs bg-slate-50/40 text-slate-500">
+                          <span className="pl-7">BWF Prize-Tier / V5–V6 Adjustment</span>
+                          <span className="font-mono font-medium tabular-nums">
+                            {bd.reconciliationDelta > 0
+                              ? `+${formatPoints(bd.reconciliationDelta)}`
+                              : formatPoints(bd.reconciliationDelta)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Dropped / Expiring This Week */}
+                    {droppedItems.length > 0 && (
+                      <div className="border-t border-slate-200 bg-red-50/35 divide-y divide-red-100/70">
+                        <div className="px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#C8102E]/85">
+                          Removed From Top 10 This Week
+                        </div>
+                        {droppedItems.map((item, idx) => (
+                          <div
+                            key={`dropped-${item.tournament}-${idx}`}
+                            className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-sm"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span className="font-mono text-[11px] text-[#C8102E] w-5 pt-0.5 shrink-0">
+                                –
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-600 line-through truncate">
+                                  {item.tournament}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                  {item.level} · {item.round}
+                                  {item.date ? ` · ${formatPeakDate(item.date)}` : ''}
+                                </p>
+                                {item.note && (
+                                  <p className="text-[11px] text-[#C8102E] font-medium mt-0.5">
+                                    {item.note}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span className="font-mono text-xs font-semibold tabular-nums text-[#C8102E] line-through whitespace-nowrap pt-0.5 shrink-0">
+                              -{formatPoints(item.points)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Live Total Footer Row */}
+                    <div className="px-3.5 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Live Projected Total
+                      </span>
+                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                        {formatPoints(bd.livePoints)} pts
+                      </span>
+                    </div>
+
+                    {/* Collapsible Outside-Top-10 Tournaments */}
+                    {outsideItems.length > 0 && (
+                      <div className="border-t border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setShowOutsideTop10((prev) => !prev)}
+                          className="w-full px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-between transition-colors"
+                        >
+                          <span>
+                            {showOutsideTop10 ? 'Hide' : 'Show'} {outsideItems.length} other 52-week{' '}
+                            {outsideItems.length === 1 ? 'tournament' : 'tournaments'} outside Top 10
+                          </span>
+                          {showOutsideTop10 ? (
+                            <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                          )}
+                        </button>
+
+                        {showOutsideTop10 && (
+                          <div className="border-t border-slate-100 divide-y divide-slate-100 bg-slate-50/40">
+                            {outsideItems.map((item, idx) => (
+                              <div
+                                key={`out-${item.tournament}-${idx}`}
+                                className="px-3.5 py-2 flex items-start justify-between gap-3 text-xs"
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  <span className="font-mono text-[11px] tabular-nums text-slate-400 w-5 pt-0.5 shrink-0">
+                                    #{countedItems.length + idx + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-slate-600 truncate">
+                                      {item.tournament}
+                                    </p>
+                                    <p className="text-[11px] text-slate-400">
+                                      {item.level} · {item.round}
+                                      {item.date ? ` · ${formatPeakDate(item.date)}` : ''}
+                                    </p>
+                                    {item.note && (
+                                      <p className="text-[11px] text-slate-500 mt-0.5">{item.note}</p>
+                                    )}
+                                  </div>
+                                </div>
+                                <span className="font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap pt-0.5 shrink-0">
+                                  {formatPoints(item.points)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {profile?.liveBreakdown?.note && !loading && (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {profile.liveBreakdown.note}
+                </p>
               )}
             </div>
           )}

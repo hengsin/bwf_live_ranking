@@ -5,14 +5,20 @@ import {
   BWF_V6_POINTS_TABLE,
   BWF_V6_SPEC_URL,
   BWF_V6_SPEC_VERSION,
+  buildPlayerLivePointsBreakdown,
+  classifyBwfGrade,
   computeLiveProjectionForEntry,
   fetchPlayersTenthBestFloors,
+  fetchSinglePlayerFloorWithBreakdown,
   loadLiveWeekDataset,
   matchAllPlayerRecords,
   matchPlayerRecord,
+  shortBwfLevelLabel,
 } from './bwfLiveEngine.ts';
 import type {
   DisciplineCode as LiveDisciplineCode,
+  LivePointsBreakdown,
+  ParsedPriorTournament,
   PlayerFloorRequest,
 } from './bwfLiveEngine.ts';
 
@@ -2122,19 +2128,20 @@ export function handlePlayerProfile(
         return;
       }
 
-      const cacheKey = `${discipline}:${normalizeNameKey(name)}`;
-      const cached = profileCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        res.json(cached.data);
-        return;
-      }
-
-      const [bpSnapshot, wikiMap, raceMap, bucket0] = await Promise.all([
+      const [liveWeek, bpSnapshot, wikiMap, raceMap, bucket0] = await Promise.all([
+        loadLiveWeekDataset(false),
         loadBadmintonPeopleRankings(false),
         loadWikiWorldMeta(false),
         loadRaceSnapshot(false),
         fetchBadonaviBucket(discipline, 0, false).catch(() => null),
       ]);
+
+      const cacheKey = `${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`;
+      const cached = profileCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json(cached.data);
+        return;
+      }
 
       const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
       const wikiEntries = wikiMap[discipline]?.entries ?? [];
@@ -2149,6 +2156,73 @@ export function handlePlayerProfile(
       const matchedEntry =
         findMatchingEntry(name, topList) ?? findMatchingEntry(name, wikiEntries) ?? null;
       const top50 = topList;
+
+      // Kick off 52-week tournament breakdown fetch in parallel with Wikipedia bios
+      const discKey = discipline as LiveDisciplineCode;
+      const discProgress = liveWeek.progressByDiscipline[discKey] ?? [];
+      const discExpiring = liveWeek.expiringByDiscipline[discKey] ?? [];
+      const discPrevYearActive = liveWeek.prevYearActiveByDiscipline[discKey] ?? [];
+
+      const fallbackOfficialPoints =
+        typeof body.officialPoints === 'number' && Number.isFinite(body.officialPoints) && body.officialPoints > 0
+          ? body.officialPoints
+          : typeof body.points === 'number' && Number.isFinite(body.points) && body.points > 0
+            ? body.points
+            : 0;
+      const officialPtsForBreakdown = matchedEntry?.points ?? fallbackOfficialPoints;
+      const breakdownName = matchedEntry?.name ?? name;
+
+      const matchedProgress = matchPlayerRecord(breakdownName, discProgress);
+      const matchedExpiringAll = matchAllPlayerRecords(breakdownName, discExpiring);
+      const matchedExpiring = matchedExpiringAll[0];
+      const matchedPrevActive = matchAllPlayerRecords(breakdownName, discPrevYearActive);
+
+      const extraPriorTournaments: ParsedPriorTournament[] = [
+        ...matchedPrevActive
+          .filter((r) => r.earnedPoints > 0)
+          .map((r) => ({
+            tournament: r.tournamentName,
+            date: null,
+            gradeCode: r.gradeCode,
+            level: shortBwfLevelLabel(r.gradeCode, r.tournamentName),
+            round: r.roundLabel,
+            points: r.earnedPoints,
+            url: r.resultUrl,
+          })),
+        ...matchedExpiringAll
+          .filter((r) => r.expiringPoints > 0)
+          .map((r) => {
+            const gCode = classifyBwfGrade(r.tournamentName);
+            return {
+              tournament: r.tournamentName,
+              date: null,
+              gradeCode: gCode,
+              level: shortBwfLevelLabel(gCode, r.tournamentName),
+              round: r.lastYearFinish.replace(/^Defending\s+/i, ''),
+              points: r.expiringPoints,
+              isExpiring: true,
+              url: r.resultUrl,
+            };
+          }),
+      ];
+
+      const floorPromise =
+        officialPtsForBreakdown > 0
+          ? fetchSinglePlayerFloorWithBreakdown(
+              {
+                entryId: matchedEntry?.id ?? slugifyEntryId(discipline, name),
+                name: breakdownName,
+                profileSlug: matchedEntry?.profileSlug ?? null,
+                discipline: discKey,
+                officialPoints: officialPtsForBreakdown,
+                tournamentsCount: matchedEntry?.tournamentsCount,
+                extraPriorScores: extraPriorTournaments.map((t) => t.points),
+                extraPriorTournaments,
+                includeBreakdown: true,
+              },
+              liveWeek.window.weekStart,
+            ).catch(() => null)
+          : Promise.resolve(null);
 
       const isDoubles =
         discipline === 'MD' || discipline === 'WD' || discipline === 'XD' || name.includes('/');
@@ -2262,6 +2336,43 @@ export function handlePlayerProfile(
             ? `Active BWF World Tour partnership in ${DISCIPLINE_NAMES[discipline]}.`
             : `Active BWF World Tour competitor in ${DISCIPLINE_NAMES[discipline]}.`;
 
+      const floorData = await floorPromise;
+      let liveBreakdown: LivePointsBreakdown | null = null;
+      if (officialPtsForBreakdown > 0) {
+        const proj = computeLiveProjectionForEntry(
+          {
+            id: matchedEntry?.id ?? slugifyEntryId(discipline, name),
+            rank: matchedEntry?.rank ?? 0,
+            name: breakdownName,
+            countryCode: matchedEntry?.countryCode ?? countryCode,
+            points: officialPtsForBreakdown,
+            tournamentsCount: matchedEntry?.tournamentsCount,
+            exactTenthBest: floorData ? floorData.tenthBestFloor : null,
+            exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
+          },
+          discProgress,
+          discExpiring,
+        );
+
+        liveBreakdown = buildPlayerLivePointsBreakdown({
+          officialPoints: officialPtsForBreakdown,
+          tournamentsCount: matchedEntry?.tournamentsCount,
+          floorData,
+          projection: proj,
+          matchedProgress,
+          matchedExpiring,
+          weekDisplay: liveWeek.window.weekDisplay,
+          weekEnd: liveWeek.window.weekEnd,
+        });
+
+        if (matchedEntry?.profileSlug) {
+          sources.push({
+            title: 'BadmintonPeople Match History',
+            uri: `https://badmintonpeople.com${matchedEntry.profileSlug}`,
+          });
+        }
+      }
+
       const payload = {
         name,
         discipline,
@@ -2273,6 +2384,7 @@ export function handlePlayerProfile(
         playingStyle: null,
         careerHighRank,
         recentTournaments,
+        liveBreakdown,
         keyRivals,
         sources,
         fetchedAt: new Date().toISOString(),

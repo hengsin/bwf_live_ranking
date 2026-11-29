@@ -195,6 +195,33 @@ export interface PartnerProfile {
   wikiUrl?: string;
 }
 
+export interface LiveBreakdownTournament {
+  tournament: string;
+  date: string | null;
+  level: string;
+  round: string;
+  points: number;
+  status: 'counted' | 'live-in' | 'expiring' | 'replaced' | 'outside-top10';
+  note?: string;
+  isEstimated?: boolean;
+  url?: string;
+}
+
+export interface LivePointsBreakdown {
+  officialPoints: number;
+  livePoints: number;
+  projectedDelta: number;
+  tournamentsCount: number | null;
+  countedSlots: number;
+  tenthBestFloor: number | null;
+  eleventhBestFloor: number | null;
+  reconciliationDelta: number;
+  weekDisplay: string;
+  specVersion: string;
+  items: LiveBreakdownTournament[];
+  note?: string;
+}
+
 export interface PlayerProfileResponse {
   name: string;
   discipline: DisciplineCode;
@@ -206,6 +233,7 @@ export interface PlayerProfileResponse {
   playingStyle: string | null;
   careerHighRank: string;
   recentTournaments: RecentTournamentResult[];
+  liveBreakdown?: LivePointsBreakdown | null;
   keyRivals: string[];
   sources: GroundingSource[];
   fetchedAt: string;

@@ -17,7 +17,7 @@
     "build:desktop:mac": "npm run build:desktop:prep && electron-builder --mac dmg --arm64 --config electron-builder.yml",
     "build:desktop:mac:zip": "npm run build:desktop:prep && electron-builder --mac zip --arm64 --config electron-builder.yml",
     "build:extension": "node scripts/build-extension.mjs",
-    "build:extension:zip": "npm run build:extension && node scripts/zip-dir.mjs dist-extension release/extension/shuttlerank-chrome-extension.zip",
+    "build:extension:zip": "npm run build:extension && node scripts/zip-dir.mjs dist-extension release/extension/shuttlerank-chrome-extension-{version}.zip",
     "clean": "rm -rf dist dist-desktop dist-extension release server.js",
     "lint": "tsc --noEmit"
   },
