@@ -7,6 +7,10 @@ interface ChromeRuntimeLike {
   ) => void;
 }
 
+interface CapacitorGlobalLike {
+  isNativePlatform?: () => boolean;
+}
+
 function getChromeRuntime(): ChromeRuntimeLike | null {
   const g = globalThis as unknown as { chrome?: { runtime?: ChromeRuntimeLike } };
   const rt = g.chrome?.runtime;
@@ -17,12 +21,27 @@ export function isChromeExtensionContext(): boolean {
   return Boolean(getChromeRuntime());
 }
 
+export function isCapacitorNativeContext(): boolean {
+  const g = globalThis as unknown as { Capacitor?: CapacitorGlobalLike };
+  return typeof g.Capacitor?.isNativePlatform === 'function' && g.Capacitor.isNativePlatform();
+}
+
+let localCorePromise: Promise<typeof import('../../bwfApiCore.ts')> | null = null;
+function loadLocalBwfApiCore(): Promise<typeof import('../../bwfApiCore.ts')> {
+  if (!localCorePromise) {
+    localCorePromise = import('../../bwfApiCore.ts');
+  }
+  return localCorePromise;
+}
+
 /**
  * Drop-in fetch wrapper for ShuttleRank API endpoints (`/api/*`).
  * - In Web and Electron Desktop builds: performs standard `fetch()`.
  * - In Chrome Extension (MV3) builds: routes `/api/*` calls through the extension's
- *   background service worker (which runs the full BWF Live Engine with host_permissions),
- *   or forwards to `VITE_API_BASE_URL` if configured at build time.
+ *   background service worker (which runs the full BWF Live Engine with host_permissions).
+ * - In Capacitor Native (Android) builds: dynamically loads `bwfApiCore` in-app and uses
+ *   CapacitorHttp's native network bridge (zero CORS, no backend server required).
+ * - If `VITE_API_BASE_URL` is configured at build time, forwards `/api/*` there.
  */
 export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   const configuredBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
@@ -86,6 +105,37 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
           );
         },
       );
+    });
+  }
+
+  if (isApiPath && isCapacitorNativeContext()) {
+    if (init?.signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+
+    const method = (init?.method ?? 'GET').toUpperCase();
+    let parsedBody: Record<string, unknown> | undefined;
+    if (typeof init?.body === 'string' && init.body.trim()) {
+      try {
+        parsedBody = JSON.parse(init.body) as Record<string, unknown>;
+      } catch {
+        parsedBody = undefined;
+      }
+    }
+
+    const { dispatchApiRequest } = await loadLocalBwfApiCore();
+    if (init?.signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+
+    const result = await dispatchApiRequest(method, input, parsedBody);
+    if (init?.signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+
+    return new Response(JSON.stringify(result.data), {
+      status: result.status,
+      headers: { 'Content-Type': 'application/json' },
     });
   }
 

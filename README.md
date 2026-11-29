@@ -170,6 +170,10 @@ rankings are unofficial and provided for informational purposes only.
 | `npm run build:desktop:mac:zip` | Package standalone macOS arm64 archive (`zip`) in `release/desktop/`.     |
 | `npm run build:extension`   | Build unpacked Chrome Extension (Manifest V3) into `dist-extension/`.         |
 | `npm run build:extension:zip` | Build and zip Chrome Extension into `release/extension/shuttlerank-chrome-extension-<version>.zip`. |
+| `npm run build:android:sync` | Build web assets and generate/sync the Capacitor Android project in `android/`. |
+| `npm run build:android:apk` | Build debug Android APK into `release/android/`.                              |
+| `npm run build:android:apk:release` | Build release Android APK into `release/android/`.                    |
+| `npm run build:android:aab` | Build release Android App Bundle (`.aab`) into `release/android/`.            |
 | `npm run lint`              | Type-check with `tsc --noEmit`.                                               |
 | `npm run clean`             | Remove `dist/`, `dist-desktop/`, `dist-extension/`, and `release/`.           |
 
@@ -200,6 +204,19 @@ npm run build:extension:zip    # Packaged ZIP -> release/extension/shuttlerank-c
 ```
 
 To test unpacked in Chrome, open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `dist-extension/`.
+
+### Android (Capacitor)
+
+The Android target wraps the web UI with [Capacitor](https://capacitorjs.com/) and runs the full BWF Live Rankings engine directly on-device via `CapacitorHttp` (no external backend server required):
+
+```bash
+npm run build:android:sync          # Build dist/ and scaffold/sync android/ (for Android Studio)
+npm run build:android:apk           # Debug APK -> release/android/shuttlerank-bwf-live-<version>-android-debug.apk
+npm run build:android:apk:release   # Release APK -> release/android/shuttlerank-bwf-live-<version>-android-release.apk
+npm run build:android:aab           # Play Store AAB -> release/android/shuttlerank-bwf-live-<version>-android.aab
+```
+
+Compiling `.apk`/`.aab` packages locally requires **JDK 17 or 21** and the **Android SDK** (`ANDROID_HOME` set, or Android Studio installed). To open and sign in Android Studio after syncing, run `npx cap open android`.
 
 ## License
 

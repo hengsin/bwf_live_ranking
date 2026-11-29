@@ -3,6 +3,7 @@ build/
 dist/
 dist-desktop/
 dist-extension/
+android/
 release/
 coverage/
 .DS_Store
