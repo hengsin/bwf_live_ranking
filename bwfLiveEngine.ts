@@ -1338,14 +1338,25 @@ function evaluateDisciplineProgress(
     }
   }
 
+  // Determine the deepest (first) main-draw round present in this discipline
+  // (e.g., tier 4 = R32 in a 32-draw => finishIndex 5; tier 5 = R64 in a 64-draw => finishIndex 6).
+  let maxMainDrawTier = 4;
+  for (const m of matches) {
+    if (m.roundTier < 7 && m.roundTier > maxMainDrawTier) {
+      maxMainDrawTier = m.roundTier;
+    }
+  }
+  const firstRoundFinishIndex = Math.min(7, Math.max(5, maxMainDrawTier + 1));
+
   const out: PlayerTournamentProgress[] = [];
   for (const [key, rec] of byCompetitor.entries()) {
     if (rec.bestFinishIndex > 7) continue;
 
-    // BWF Clause 4.2.1: If player had 0 wins and lost in round >= R16 (after bye), step back one round
+    // BWF Clause 4.2.1: If player had 0 wins and lost their opening match after a bye
+    // (i.e., lost in a round later than the first round of the draw), step back one round.
     let adjustedFinish = rec.bestFinishIndex;
-    if (rec.matchesWon === 0 && rec.hasEliminatingLoss && adjustedFinish <= 4) {
-      adjustedFinish = Math.min(6, adjustedFinish + 1);
+    if (rec.matchesWon === 0 && rec.hasEliminatingLoss && adjustedFinish < firstRoundFinishIndex) {
+      adjustedFinish = Math.min(firstRoundFinishIndex, adjustedFinish + 1);
     }
 
     const earnedPoints = getPointsForFinish(tournament.gradeCode, adjustedFinish);
@@ -1429,12 +1440,60 @@ function extractWikiCompetitors(cellValue: string): {
   return { names: plainParts.slice(0, 2), country, isBoldWinner };
 }
 
-function mapWikiBracketRoundTier(roundLabel: string, isFinalsBracket: boolean): number {
+function explicitWikiRoundTier(roundLabel: string): number | null {
   const lower = roundLabel.toLowerCase();
   if (/^final$|\bfinals\b/.test(lower) && !/semi|quarter/.test(lower)) return 0;
   if (/semi/.test(lower)) return 1;
   if (/quarter/.test(lower)) return 2;
-  if (/third round|round of 16|round 16/.test(lower)) return 3;
+  if (/round of 16|round 16|\br16\b/.test(lower)) return 3;
+  if (/round of 32|round 32|\br32\b/.test(lower)) return 4;
+  if (/round of 64|round 64|\br64\b/.test(lower)) return 5;
+  if (/round of 128|round 128|\br128\b/.test(lower)) return 6;
+  return null;
+}
+
+function mapWikiBracketRoundTier(
+  roundNumber: number,
+  roundLabel: string,
+  roundLabels: Record<number, string>,
+  bracketText: string,
+  isFinalsBracket: boolean,
+): number {
+  const explicit = explicitWikiRoundTier(roundLabel);
+  if (explicit !== null) return explicit;
+
+  // Anchor relative labels ("First round", "Second round", "Third round") off the latest explicit
+  // round label in the same bracket template (e.g. RD4=Quarter-finals => RD3=R16, RD2=R32, RD1=R64;
+  // RD3=Quarter-finals => RD2=R16, RD1=R32; RD4=Final => RD3=SF, RD2=QF, RD1=R16).
+  let anchorRound = -1;
+  let anchorTier = -1;
+  for (const [rKey, label] of Object.entries(roundLabels)) {
+    const rNum = Number(rKey);
+    const tier = explicitWikiRoundTier(label);
+    if (tier !== null && rNum > anchorRound) {
+      anchorRound = rNum;
+      anchorTier = tier;
+    }
+  }
+  if (anchorRound !== -1) {
+    return Math.max(0, Math.min(6, anchorTier + (anchorRound - roundNumber)));
+  }
+
+  // Fallback when no explicit anchor round label exists in the bracket
+  const lower = roundLabel.toLowerCase();
+  const is64DrawSection =
+    /16TeamBracket/i.test(bracketText) ||
+    Object.values(roundLabels).some((l) => /third round/i.test(l));
+
+  if (is64DrawSection) {
+    if (/fourth round/.test(lower)) return 2;
+    if (/third round/.test(lower)) return 3;
+    if (/second round/.test(lower)) return 4;
+    if (/first round/.test(lower)) return 5;
+    return 5;
+  }
+
+  if (/third round/.test(lower)) return 2;
   if (/second round/.test(lower)) return 3; // In 32-draw (8TeamBracket), Second round = R16
   if (/first round/.test(lower)) return 4; // In 32-draw (8TeamBracket), First round = R32
   return isFinalsBracket ? 1 : 4;
@@ -1444,9 +1503,9 @@ function parseWikiBracketMatches(bracketText: string, matchDate: string): Parsed
   const matches: ParsedMatch[] = [];
   const isFinalsBracket = /4TeamBracket/i.test(bracketText);
 
-  // Extract RD1, RD2, RD3 labels
+  // Extract RD1..RD5 labels
   const roundLabels: Record<number, string> = {};
-  for (const r of [1, 2, 3, 4]) {
+  for (const r of [1, 2, 3, 4, 5]) {
     const rm = bracketText.match(new RegExp(`\\|\\s*RD${r}\\s*=\\s*([^|\\n}]+)`, 'i'));
     if (rm) roundLabels[r] = rm[1].trim();
   }
@@ -1459,10 +1518,10 @@ function parseWikiBracketMatches(bracketText: string, matchDate: string): Parsed
     fields.set(fm[1].toUpperCase(), fm[2].trim());
   }
 
-  for (const r of [1, 2, 3, 4]) {
-    const roundRaw = roundLabels[r] ?? (isFinalsBracket ? (r === 1 ? 'Semi-finals' : 'Final') : '');
+  for (const r of [1, 2, 3, 4, 5]) {
+    const roundRaw = roundLabels[r] ?? (isFinalsBracket ? (r === 1 ? 'Semi-finals' : r === 2 ? 'Final' : '') : '');
     if (!roundRaw) continue;
-    const roundTier = mapWikiBracketRoundTier(roundRaw, isFinalsBracket);
+    const roundTier = mapWikiBracketRoundTier(r, roundRaw, roundLabels, bracketText, isFinalsBracket);
 
     for (let slot = 1; slot <= 16; slot += 2) {
       const teamAVal = fields.get(`RD${r}-TEAM${slot}`) ?? '';
