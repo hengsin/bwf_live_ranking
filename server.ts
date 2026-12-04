@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import {
   handleCompare,
   handleCurrentWeekTournaments,
+  handleExtranetRankingsSync,
+  handleExtranetSync,
   handlePlayerProfile,
   handleRankings,
 } from './bwfApiCore.ts';
@@ -48,11 +50,23 @@ export async function createExpressApp(options: StartServerOptions = {}): Promis
   const distPath = options.distPath ?? resolveDefaultDistPath();
 
   const app = express();
-  app.use(express.json({ limit: '100kb' }));
+  app.use(express.json({ limit: '1mb' }));
 
   // GET /api/tournaments/current-week?refresh=false
   app.get('/api/tournaments/current-week', async (req: Request, res: Response) => {
     const result = await handleCurrentWeekTournaments(req.query as Record<string, unknown>);
+    res.status(result.status).json(result.data);
+  });
+
+  // POST /api/tournaments/extranet-sync (client-side browser/WebView BWF Extranet live feed sync)
+  app.post('/api/tournaments/extranet-sync', async (req: Request, res: Response) => {
+    const result = await handleExtranetSync((req.body ?? {}) as Record<string, unknown>);
+    res.status(result.status).json(result.data);
+  });
+
+  // POST /api/rankings/extranet-sync (client-side browser/WebView BWF Extranet world rankings sync)
+  app.post('/api/rankings/extranet-sync', async (req: Request, res: Response) => {
+    const result = await handleExtranetRankingsSync((req.body ?? {}) as Record<string, unknown>);
     res.status(result.status).json(result.data);
   });
 

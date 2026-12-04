@@ -10,6 +10,16 @@
  * Tournament Results URL Suffix: results/yyyy-mm-dd
  */
 
+import {
+  fetchExtranetCurrentWeekDataset,
+  isChromiumClientRuntime,
+} from './bwfExtranet.ts';
+import type {
+  ExtranetMatchRecord,
+  ExtranetSyncPayload,
+  ExtranetTournamentPayload,
+} from './bwfExtranet.ts';
+
 export type DisciplineCode = 'MS' | 'WS' | 'MD' | 'WD' | 'XD';
 
 export type BwfGradeCode =
@@ -398,19 +408,29 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
     return 'G2L5';
   }
 
-  // Grade 3: International Challenge
+  // Grade 3: Explicit tier labels take precedence over tournament-name heuristics
+  // (e.g. "Vietnam International Series" must classify as G3_IS, not G3_IC)
+  const levelLower = levelHint.toLowerCase().trim();
+  if (/\binternational\s+challenge\b/.test(combined) || levelLower === 'ic') {
+    return 'G3_IC';
+  }
+  if (/\bfuture\s+series\b/.test(combined) || levelLower === 'fs') {
+    return 'G3_FS';
+  }
+  if (/\binternational\s+series\b/.test(combined) || levelLower === 'is') {
+    return 'G3_IS';
+  }
+
+  // Grade 3 fallbacks when explicit tier label is omitted
   if (
-    /\binternational\s+challenge\b|\bic\b/.test(combined) ||
-    /\b(toyota\s+(chiang\s+mai|thailand|international)|oceania\s+championships|african?\s+championships|azerbaijan\s+international|scottish\s+open|irish\s+open|polish\s+open|osaka\s+international|india\s+international|vietnam\s+international|iran\s+fajr|saipan\s+international|lagos\s+international|bendigo\s+international|sydney\s+international)\b/.test(
+    /\b(toyota\s+(chiang\s+mai|thailand|international)|oceania\s+championships|african?\s+championships|azerbaijan\s+international|scottish\s+open|irish\s+open|polish\s+open|osaka\s+international|india\s+international|vietnam\s+international|iran\s+fajr|saipan\s+international|lagos\s+international|bendigo\s+international|sydney\s+international|canadian\s+international)\b/.test(
       combined,
     )
   ) {
     return 'G3_IC';
   }
 
-  // Grade 3: Future Series
   if (
-    /\bfuture\s+series\b|\bfs\b/.test(combined) ||
     /\b(slovak\s+open|el\s+salvador\s+international|south\s+africa\s+international|iceland\s+international)\b/.test(
       combined,
     )
@@ -418,9 +438,7 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
     return 'G3_FS';
   }
 
-  // Grade 3: International Series
   if (
-    /\binternational\s+series\b|\bis\b/.test(combined) ||
     /\b(welsh\s+international|swedish\s+open|estonian\s+international|portuguese\s+international|dutch\s+international|slovenia\s+international|slovenian\s+open|austrian\s+open)\b/.test(
       combined,
     )
@@ -1019,6 +1037,43 @@ function parseBadonaviDateRange(raw: string): { startDate: string; endDate: stri
   return null;
 }
 
+const BADONAVI_MAX_CONCURRENCY = 2;
+const BADONAVI_MIN_GAP_MS = 140;
+let badonaviInFlight = 0;
+let badonaviLastStartMs = 0;
+const badonaviQueue: Array<() => void> = [];
+
+async function acquireBadonaviSlot(): Promise<void> {
+  if (badonaviInFlight >= BADONAVI_MAX_CONCURRENCY) {
+    await new Promise<void>((resolve) => badonaviQueue.push(resolve));
+  }
+  badonaviInFlight += 1;
+  const now = Date.now();
+  const waitMs = Math.max(0, badonaviLastStartMs + BADONAVI_MIN_GAP_MS - now);
+  badonaviLastStartMs = now + waitMs;
+  if (waitMs > 0) {
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+}
+
+function releaseBadonaviSlot(): void {
+  badonaviInFlight = Math.max(0, badonaviInFlight - 1);
+  const next = badonaviQueue.shift();
+  if (next) next();
+}
+
+export async function fetchBadonavi(url: string, timeoutMs = 9000): Promise<Response> {
+  await acquireBadonaviSlot();
+  try {
+    return await fetch(url, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } finally {
+    releaseBadonaviSlot();
+  }
+}
+
 async function discoverBadonaviCurrentWeekTournaments(
   window: TournamentWeekWindow,
 ): Promise<BadonaviTournamentListing[]> {
@@ -1031,10 +1086,7 @@ async function discoverBadonaviCurrentWeekTournaments(
         ? 'https://en.badminton-navi.net/matches'
         : `https://en.badminton-navi.net/matches/index/${offset}`;
     try {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': BROWSER_USER_AGENT },
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await fetchBadonavi(url, 8000);
       if (!res.ok) break;
       const html = await res.text();
 
@@ -1184,16 +1236,13 @@ function parseBadonaviResultSections(html: string): ParsedMatch[] {
 
 async function fetchAllMatchesForEvent(
   eventPath: string,
-  maxPages = 5,
+  maxPages = 8,
 ): Promise<ParsedMatch[]> {
   const allMatches: ParsedMatch[] = [];
   const seenOffsets = new Set<number>([0]);
 
   const firstUrl = `https://en.badminton-navi.net${eventPath}`;
-  const firstRes = await fetch(firstUrl, {
-    headers: { 'User-Agent': BROWSER_USER_AGENT },
-    signal: AbortSignal.timeout(8000),
-  });
+  const firstRes = await fetchBadonavi(firstUrl, 8000);
   if (!firstRes.ok) return [];
   const firstHtml = await firstRes.text();
   allMatches.push(...parseBadonaviResultSections(firstHtml));
@@ -1212,29 +1261,69 @@ async function fetchAllMatchesForEvent(
   }
   offsets.sort((a, b) => a - b);
 
-  // Fetch up to (maxPages - 1) additional pages in parallel
+  // Fetch up to (maxPages - 1) additional pages politely via shared Badonavi rate-limiter
   const extraOffsets = offsets.slice(0, Math.max(0, maxPages - 1));
-  if (extraOffsets.length > 0) {
-    const pages = await Promise.all(
-      extraOffsets.map(async (off) => {
-        try {
-          const r = await fetch(`https://en.badminton-navi.net${eventPath}/${off}`, {
-            headers: { 'User-Agent': BROWSER_USER_AGENT },
-            signal: AbortSignal.timeout(8000),
-          });
-          if (!r.ok) return [];
-          return parseBadonaviResultSections(await r.text());
-        } catch {
-          return [];
-        }
-      }),
-    );
-    for (const p of pages) {
-      allMatches.push(...p);
+  for (const off of extraOffsets) {
+    try {
+      const r = await fetchBadonavi(`https://en.badminton-navi.net${eventPath}/${off}`, 8000);
+      if (!r.ok) break;
+      const pageMatches = parseBadonaviResultSections(await r.text());
+      allMatches.push(...pageMatches);
+    } catch {
+      break;
     }
   }
 
   return allMatches;
+}
+
+async function fetchBadonaviTournamentMatches(
+  listing: BadonaviTournamentListing,
+  maxPages = 8,
+): Promise<{
+  matchesByDisc: Record<DisciplineCode, ParsedMatch[]>;
+  eventUrlByDisc: Partial<Record<DisciplineCode, string>>;
+}> {
+  const matchesByDisc: Record<DisciplineCode, ParsedMatch[]> = {
+    MS: [],
+    WS: [],
+    MD: [],
+    WD: [],
+    XD: [],
+  };
+  const eventUrlByDisc: Partial<Record<DisciplineCode, string>> = {};
+
+  try {
+    const detailRes = await fetchBadonavi(`https://en.badminton-navi.net${listing.detailPath}`, 8000);
+    if (!detailRes.ok) return { matchesByDisc, eventUrlByDisc };
+
+    const detailHtml = await detailRes.text();
+    const h2Regex = /<h2[^>]*id="(\d+)"[^>]*>([\s\S]*?)<\/h2>/gi;
+    const eventLinks: Array<{ discipline: DisciplineCode; eventPath: string }> = [];
+    let hm: RegExpExecArray | null;
+    while ((hm = h2Regex.exec(detailHtml)) !== null) {
+      const eventId = hm[1];
+      const titleText = decodeHtmlEntities(hm[2].replace(/<[^>]+>/g, ''));
+      const disc = mapEventHeaderToDiscipline(titleText);
+      if (!disc) continue;
+      const eventPath = `/matches/result/${listing.id}/${eventId}`;
+      if (!eventLinks.some((e) => e.discipline === disc)) {
+        eventLinks.push({ discipline: disc, eventPath });
+      }
+    }
+
+    for (const { discipline, eventPath } of eventLinks) {
+      const matches = await fetchAllMatchesForEvent(eventPath, maxPages);
+      if (matches.length > 0) {
+        matchesByDisc[discipline] = matches;
+        eventUrlByDisc[discipline] = `https://en.badminton-navi.net${eventPath}`;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return { matchesByDisc, eventUrlByDisc };
 }
 
 /**
@@ -2944,6 +3033,168 @@ function sameTournamentName(a: string, b: string): boolean {
   return ka.length > 0 && kb.length > 0 && ka.some((w) => kb.includes(w));
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_DISCIPLINES: DisciplineCode[] = ['MS', 'WS', 'MD', 'WD', 'XD'];
+
+let extranetWeekCache: { data: ExtranetSyncPayload; expiresAt: number } | null = null;
+
+function sanitizeString(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function isSafeBwfUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'bwfbadminton.com' || parsed.hostname.endsWith('.bwfbadminton.com'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates and ingests a client-fetched BWF Extranet current-week dataset
+ * (from `https://extranet-lv.bwfbadminton.com`) into the live engine cache.
+ */
+export function ingestExtranetSyncPayload(raw: unknown): {
+  accepted: boolean;
+  tournamentCount: number;
+  matchCount: number;
+  reason?: string;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { accepted: false, tournamentCount: 0, matchCount: 0, reason: 'Invalid payload.' };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const weekStart = sanitizeString(obj.weekStart, 12);
+  const weekEnd = sanitizeString(obj.weekEnd, 12);
+  const todayIso = sanitizeString(obj.todayIso, 12);
+  if (!ISO_DATE_RE.test(weekStart) || !ISO_DATE_RE.test(weekEnd) || !ISO_DATE_RE.test(todayIso)) {
+    return { accepted: false, tournamentCount: 0, matchCount: 0, reason: 'Invalid week window dates.' };
+  }
+
+  const currentWindow = getCurrentTournamentWeekWindow();
+  // Allow +/- 1 week tolerance around server UTC Monday for timezone edge cases
+  if (weekEnd < currentWindow.weekStart || weekStart > currentWindow.weekEnd) {
+    return {
+      accepted: false,
+      tournamentCount: 0,
+      matchCount: 0,
+      reason: 'Extranet payload is outside the active tournament week.',
+    };
+  }
+
+  if (!Array.isArray(obj.tournaments)) {
+    return { accepted: false, tournamentCount: 0, matchCount: 0, reason: 'Missing tournaments array.' };
+  }
+
+  const validatedTournaments: ExtranetTournamentPayload[] = [];
+  let totalMatches = 0;
+
+  for (const item of obj.tournaments.slice(0, 25)) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const tmtId = sanitizeString(t.tmtId, 32);
+    const code = sanitizeString(t.code, 48);
+    const name = sanitizeString(t.name, 140);
+    const startDate = sanitizeString(t.startDate, 12);
+    const endDate = sanitizeString(t.endDate, 12);
+    if (!tmtId || !name || !ISO_DATE_RE.test(startDate) || !ISO_DATE_RE.test(endDate)) continue;
+
+    const slug = sanitizeString(t.slug, 140) || slugifyTournament(name);
+    const rawUrl = sanitizeString(t.bwfResultsUrl, 260);
+    const bwfResultsUrl = isSafeBwfUrl(rawUrl)
+      ? rawUrl
+      : `https://bwfbadminton.com/tournament/${encodeURIComponent(tmtId)}/${encodeURIComponent(slug)}/results/${todayIso}`;
+
+    const rawByDisc =
+      t.matchesByDiscipline && typeof t.matchesByDiscipline === 'object'
+        ? (t.matchesByDiscipline as Record<string, unknown>)
+        : {};
+
+    const matchesByDiscipline: Record<DisciplineCode, ExtranetMatchRecord[]> = {
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    };
+
+    for (const disc of VALID_DISCIPLINES) {
+      const list = Array.isArray(rawByDisc[disc]) ? (rawByDisc[disc] as unknown[]) : [];
+      const cleanList: ExtranetMatchRecord[] = [];
+      for (const mRaw of list.slice(0, 250)) {
+        if (!mRaw || typeof mRaw !== 'object') continue;
+        const m = mRaw as Record<string, unknown>;
+        const roundTier = Number(m.roundTier);
+        if (!Number.isInteger(roundTier) || roundTier < 0 || roundTier > 7) continue;
+
+        const winnerNames = Array.isArray(m.winnerNames)
+          ? m.winnerNames.map((n) => sanitizeString(n, 90)).filter((n) => n.length >= 2).slice(0, 2)
+          : [];
+        const loserNames = Array.isArray(m.loserNames)
+          ? m.loserNames.map((n) => sanitizeString(n, 90)).filter((n) => n.length >= 2).slice(0, 2)
+          : [];
+        if (winnerNames.length === 0 || loserNames.length === 0) continue;
+
+        const matchDateRaw = sanitizeString(m.matchDate, 12);
+        cleanList.push({
+          roundRaw: sanitizeString(m.roundRaw, 64) || 'Main Draw',
+          roundTier,
+          matchDate: ISO_DATE_RE.test(matchDateRaw) ? matchDateRaw : todayIso,
+          winnerNames,
+          loserNames,
+          winnerCountry: sanitizeString(m.winnerCountry, 48),
+          loserCountry: sanitizeString(m.loserCountry, 48),
+          score: sanitizeString(m.score, 64),
+          isWalkover: Boolean(m.isWalkover),
+        });
+      }
+      matchesByDiscipline[disc] = cleanList;
+      totalMatches += cleanList.length;
+    }
+
+    validatedTournaments.push({
+      tmtId,
+      code,
+      name,
+      slug,
+      category: sanitizeString(t.category, 80),
+      host: sanitizeString(t.host, 100) || 'International',
+      venue: sanitizeString(t.venue, 120),
+      prizeMoney: t.prizeMoney ? sanitizeString(t.prizeMoney, 40) : null,
+      startDate,
+      endDate,
+      bwfResultsUrl,
+      matchesByDiscipline,
+    });
+  }
+
+  extranetWeekCache = {
+    data: {
+      weekStart,
+      weekEnd,
+      todayIso,
+      fetchedAt: new Date().toISOString(),
+      tournaments: validatedTournaments,
+    },
+    expiresAt: Date.now() + LIVE_WEEK_TTL_MS,
+  };
+
+  // Invalidate derived live week cache so the next request immediately reflects official BWF Extranet data
+  liveWeekCache = null;
+
+  return {
+    accepted: true,
+    tournamentCount: validatedTournaments.length,
+    matchCount: totalMatches,
+  };
+}
+
 export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWeekDataset> {
   if (!forceRefresh && liveWeekCache && liveWeekCache.expiresAt > Date.now()) {
     return liveWeekCache.data;
@@ -2955,10 +3206,48 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
   liveWeekInFlight = (async () => {
     const window = getCurrentTournamentWeekWindow();
 
-    // Run primary BWF calendar check, Wikipedia season metadata, BadmintonPeople live tournaments,
-    // Badonavi discovery, and previous-year 52-week rolling window (expiring + late-prev-year draws) in parallel
-    const [bwfDirect, wikiCurrent, bpCards, badonaviListings, prevYearWindow] =
+    // If running directly in a Chromium/WebView runtime (Chrome Extension MV3 or Android Capacitor),
+    // fetch official BWF Extranet data directly; otherwise use the browser-synced Extranet cache if fresh.
+    const resolveExtranetData = async (): Promise<ExtranetSyncPayload | null> => {
+      if (
+        !forceRefresh &&
+        extranetWeekCache &&
+        extranetWeekCache.expiresAt > Date.now() &&
+        extranetWeekCache.data.weekEnd >= window.weekStart &&
+        extranetWeekCache.data.weekStart <= window.weekEnd
+      ) {
+        return extranetWeekCache.data;
+      }
+      if (isChromiumClientRuntime()) {
+        try {
+          const direct = await fetchExtranetCurrentWeekDataset();
+          if (direct && direct.tournaments.length > 0) {
+            extranetWeekCache = {
+              data: direct,
+              expiresAt: Date.now() + LIVE_WEEK_TTL_MS,
+            };
+            return direct;
+          }
+        } catch {
+          // Fall back to existing cache or secondary sources
+        }
+      }
+      if (
+        extranetWeekCache &&
+        extranetWeekCache.expiresAt > Date.now() &&
+        extranetWeekCache.data.weekEnd >= window.weekStart &&
+        extranetWeekCache.data.weekStart <= window.weekEnd
+      ) {
+        return extranetWeekCache.data;
+      }
+      return null;
+    };
+
+    // Run BWF Extranet (when available), BWF corporate calendar check, Wikipedia season metadata,
+    // BadmintonPeople live tournaments, Badonavi discovery, and previous-year 52-week rolling window in parallel
+    const [extranetData, bwfDirect, wikiCurrent, bpCards, badonaviListings, prevYearWindow] =
       await Promise.all([
+        resolveExtranetData(),
         tryFetchBwfCorporateCalendar(window),
         fetchWikiSeasonWeekMeta(window.year, window.weekStart, window.weekEnd),
         discoverBadmintonPeopleCurrentWeekTournaments(window),
@@ -2966,6 +3255,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         fetchPrevYearRollingWindow(window),
       ]);
     const { expiringByDiscipline, prevYearActiveByDiscipline } = prevYearWindow;
+    const extranetTournaments = extranetData?.tournaments ?? [];
 
     const progressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
       MS: [],
@@ -2977,66 +3267,146 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
     const tournaments: CurrentWeekTournament[] = [];
     let totalMatchesProcessed = 0;
 
-    // 1. Primary live match sync: BadmintonPeople current-week tournaments merged with Wikipedia live draw brackets
-    if (bpCards.length > 0 || wikiCurrent.events.length > 0) {
-      // Combine unique tournaments across BadmintonPeople cards + Wikipedia season calendar
+    // Unified live match sync: merge official BWF Extranet, BadmintonPeople, Wikipedia, and Badonavi
+    if (
+      extranetTournaments.length > 0 ||
+      bpCards.length > 0 ||
+      wikiCurrent.events.length > 0 ||
+      badonaviListings.length > 0
+    ) {
       interface UnifiedEvent {
         name: string;
+        extranet?: ExtranetTournamentPayload;
         bpCard?: BadmintonPeopleTournamentCard;
         wikiEv?: WikiSeasonEventMeta;
+        badonavi?: BadonaviTournamentListing;
       }
 
       const unified: UnifiedEvent[] = [];
-      for (const card of bpCards) {
-        const wikiEv = matchWikiMeta(card.name, wikiCurrent.events);
-        unified.push({ name: card.name, bpCard: card, wikiEv });
+      const usedBpPaths = new Set<string>();
+      const usedBadonaviIds = new Set<string>();
+
+      const takeMatchingBp = (name: string): BadmintonPeopleTournamentCard | undefined => {
+        const match = bpCards.find(
+          (c) => !usedBpPaths.has(c.slugPath) && sameTournamentName(name, c.name),
+        );
+        if (match) usedBpPaths.add(match.slugPath);
+        return match;
+      };
+
+      const takeMatchingBadonavi = (name: string): BadonaviTournamentListing | undefined => {
+        const match = badonaviListings.find(
+          (b) => !usedBadonaviIds.has(b.id) && sameTournamentName(name, b.name),
+        );
+        if (match) usedBadonaviIds.add(match.id);
+        return match;
+      };
+
+      // 1. Seed from official BWF Extranet tournaments first (exact official names, IDs, categories & live results)
+      for (const ext of extranetTournaments) {
+        const wikiEv = matchWikiMeta(ext.name, wikiCurrent.events);
+        const bpCard = takeMatchingBp(ext.name) ?? (wikiEv ? takeMatchingBp(wikiEv.name) : undefined);
+        const badonavi =
+          takeMatchingBadonavi(ext.name) ?? (wikiEv ? takeMatchingBadonavi(wikiEv.name) : undefined);
+        unified.push({ name: ext.name, extranet: ext, bpCard, wikiEv, badonavi });
       }
+
+      // 2. Add any remaining BadmintonPeople current-week events
+      for (const card of bpCards) {
+        if (usedBpPaths.has(card.slugPath)) continue;
+        if (unified.some((u) => sameTournamentName(u.name, card.name))) continue;
+        const wikiEv = matchWikiMeta(card.name, wikiCurrent.events);
+        const badonavi = takeMatchingBadonavi(card.name) ?? (wikiEv ? takeMatchingBadonavi(wikiEv.name) : undefined);
+        unified.push({ name: card.name, bpCard: card, wikiEv, badonavi });
+      }
+
+      // 3. Add any remaining Wikipedia current-week calendar events
       for (const ev of wikiCurrent.events) {
         if (!unified.some((u) => sameTournamentName(u.name, ev.name))) {
-          unified.push({ name: `${ev.name} ${window.year}`, wikiEv: ev });
+          const badonavi = takeMatchingBadonavi(ev.name);
+          unified.push({ name: `${ev.name} ${window.year}`, wikiEv: ev, badonavi });
+        }
+      }
+
+      // 4. Add any remaining Badonavi current-week events
+      for (const listing of badonaviListings) {
+        if (usedBadonaviIds.has(listing.id)) continue;
+        if (!unified.some((u) => sameTournamentName(u.name, listing.name))) {
+          const wikiEv = matchWikiMeta(listing.name, wikiCurrent.events);
+          unified.push({ name: listing.name, wikiEv, badonavi: listing });
         }
       }
 
       for (let idx = 0; idx < unified.length; idx++) {
         const item = unified[idx];
-        const gradeCode =
-          item.wikiEv?.gradeCode ??
-          classifyBwfGrade(
-            item.name,
-            item.bpCard?.levelCode ?? item.wikiEv?.level ?? '',
-            item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
-          );
+        const gradeCode = item.extranet
+          ? classifyBwfGrade(
+              item.extranet.name,
+              item.extranet.category || item.wikiEv?.level || item.bpCard?.levelCode || '',
+              item.extranet.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+            )
+          : (item.wikiEv?.gradeCode ??
+            classifyBwfGrade(
+              item.name,
+              item.bpCard?.levelCode ?? item.wikiEv?.level ?? '',
+              item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+            ));
         const gradeRow = BWF_V6_POINTS_TABLE[gradeCode];
-        const slug = slugifyTournament(item.name);
+        const slug = item.extranet?.slug || slugifyTournament(item.name);
         const bwfResultsUrl =
+          item.extranet?.bwfResultsUrl ??
           bwfDirect.tournaments.find((t) =>
             t.name.toLowerCase().includes(slug.split('-')[0] ?? ''),
           )?.resultsUrl ??
           `https://bwfbadminton.com/tournament/${slug}/results/${window.todayIso}`;
 
-        const sourceUrl = item.bpCard
-          ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
-          : item.wikiEv?.drawPageTitle
-            ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
-            : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
+        const sourceUrl = item.extranet
+          ? item.extranet.bwfResultsUrl
+          : item.bpCard
+            ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
+            : item.wikiEv?.drawPageTitle
+              ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
+              : item.badonavi
+                ? `https://en.badminton-navi.net${item.badonavi.detailPath}`
+                : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
 
-        const startDate = item.bpCard?.startDate ?? item.wikiEv?.startDate ?? window.weekStart;
-        const endDate = item.bpCard?.endDate ?? item.wikiEv?.endDate ?? window.weekEnd;
-        const displayName = item.name.includes(String(window.year))
+        const startDate =
+          item.extranet?.startDate ??
+          item.bpCard?.startDate ??
+          item.wikiEv?.startDate ??
+          item.badonavi?.startDate ??
+          window.weekStart;
+        const endDate =
+          item.extranet?.endDate ??
+          item.bpCard?.endDate ??
+          item.wikiEv?.endDate ??
+          item.badonavi?.endDate ??
+          window.weekEnd;
+        const displayName = /\b202\d\b/.test(item.name)
           ? item.name
           : `${item.name} ${window.year}`;
 
         const tournamentObj: CurrentWeekTournament = {
-          id: `live-${window.year}-${idx + 1}-${slug}`,
+          id: item.extranet
+            ? `bwf-${item.extranet.tmtId}`
+            : item.badonavi && !item.bpCard && !item.wikiEv
+              ? item.badonavi.id
+              : `live-${window.year}-${idx + 1}-${slug}`,
           name: displayName,
           gradeCode,
           gradeLabel: gradeRow.gradeGroup,
-          levelLabel: item.wikiEv?.level || gradeRow.levelLabel,
-          host: item.bpCard?.host || item.wikiEv?.host || 'International',
-          venue: item.wikiEv?.venue || '',
+          levelLabel: item.extranet?.category || item.wikiEv?.level || gradeRow.levelLabel,
+          host:
+            item.extranet?.host ||
+            item.bpCard?.host ||
+            item.wikiEv?.host ||
+            item.badonavi?.host ||
+            'International',
+          venue: item.extranet?.venue || item.wikiEv?.venue || '',
           startDate,
           endDate,
-          prizeMoney: item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? null,
+          prizeMoney:
+            item.extranet?.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? null,
           winnerPoints: gradeRow.points[0],
           runnerUpPoints: gradeRow.points[1],
           semiPoints: gradeRow.points[2],
@@ -3053,60 +3423,137 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           activeDisciplines: [],
         };
 
-        const [bpMatchesByDisc, wikiMatchesByDisc] = await Promise.all([
-          item.bpCard
-            ? fetchBadmintonPeopleTournamentMatches(item.bpCard.slugPath, window.todayIso)
-            : Promise.resolve(null),
-          item.wikiEv?.drawPageTitle
-            ? fetchWikiDrawPageMatches(item.wikiEv.drawPageTitle, window.todayIso)
-            : Promise.resolve(null),
-        ]);
+        const extranetMatchesByDisc = item.extranet?.matchesByDiscipline ?? null;
+        const coveredByExtranet = VALID_DISCIPLINES.filter(
+          (d) => (extranetMatchesByDisc?.[d]?.length ?? 0) > 0,
+        ).length;
 
-        for (const disc of ['MS', 'WS', 'MD', 'WD', 'XD'] as DisciplineCode[]) {
-          const bpList = bpMatchesByDisc?.[disc] ?? [];
-          const wikiList = wikiMatchesByDisc?.[disc] ?? [];
+        // If official BWF Extranet already has matches across all 5 disciplines, skip redundant secondary scrapes
+        const [bpMatchesByDisc, wikiMatchesByDisc] =
+          coveredByExtranet >= 5
+            ? [null, null]
+            : await Promise.all([
+                item.bpCard
+                  ? fetchBadmintonPeopleTournamentMatches(item.bpCard.slugPath, window.todayIso)
+                  : Promise.resolve(null),
+                item.wikiEv?.drawPageTitle
+                  ? fetchWikiDrawPageMatches(item.wikiEv.drawPageTitle, window.todayIso)
+                  : Promise.resolve(null),
+              ]);
 
-          // Prefer whichever source has deeper rounds (e.g. Finals played) or more matches
-          const bpBestTier = bpList.reduce((min, m) => Math.min(min, m.roundTier), 99);
-          const wikiBestTier = wikiList.reduce((min, m) => Math.min(min, m.roundTier), 99);
+        // Only scrape Badonavi tournament pages when Extranet/BadmintonPeople/Wikipedia don't already cover all 5 disciplines
+        const coveredByPrimary = VALID_DISCIPLINES.filter(
+          (d) =>
+            (extranetMatchesByDisc?.[d]?.length ?? 0) > 0 ||
+            (bpMatchesByDisc?.[d]?.length ?? 0) > 0 ||
+            (wikiMatchesByDisc?.[d]?.length ?? 0) > 0,
+        ).length;
+        const badonaviData =
+          item.badonavi && coveredByPrimary < 5
+            ? await fetchBadonaviTournamentMatches(item.badonavi, 8)
+            : null;
 
-          let chosenMatches: ParsedMatch[];
-          let chosenUrl = sourceUrl;
+        let usedBadonaviAsPrimary = false;
 
-          if (bpList.length === 0 && wikiList.length === 0) {
-            continue;
-          } else if (bpList.length === 0) {
-            chosenMatches = wikiList;
-            if (item.wikiEv?.drawPageTitle) {
-              chosenUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`;
-            }
-          } else if (wikiList.length === 0) {
-            chosenMatches = bpList;
-          } else if (wikiBestTier < bpBestTier) {
-            // Wikipedia already has Final result while BadmintonPeople is at SF
-            chosenMatches = wikiList;
-            if (item.wikiEv?.drawPageTitle) {
-              chosenUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`;
-            }
-          } else {
-            // BadmintonPeople names match our World Rankings 1-to-1
-            chosenMatches = bpList;
+        for (const disc of VALID_DISCIPLINES) {
+          const candidates: Array<{
+            source: 'extranet' | 'bp' | 'badonavi' | 'wiki';
+            priority: number;
+            matches: ParsedMatch[];
+            bestTier: number;
+            url: string;
+          }> = [];
+
+          const extranetList = extranetMatchesByDisc?.[disc] ?? [];
+          if (extranetList.length > 0) {
+            candidates.push({
+              source: 'extranet',
+              priority: 4,
+              matches: extranetList,
+              bestTier: extranetList.reduce((min, m) => Math.min(min, m.roundTier), 99),
+              url: item.extranet?.bwfResultsUrl ?? bwfResultsUrl,
+            });
           }
 
-          tournamentObj.matchCount += chosenMatches.length;
-          totalMatchesProcessed += chosenMatches.length;
+          const bpList = bpMatchesByDisc?.[disc] ?? [];
+          if (bpList.length > 0) {
+            candidates.push({
+              source: 'bp',
+              priority: 3,
+              matches: bpList,
+              bestTier: bpList.reduce((min, m) => Math.min(min, m.roundTier), 99),
+              url: item.bpCard ? `https://www.badmintonpeople.com${item.bpCard.slugPath}` : sourceUrl,
+            });
+          }
+
+          const badonaviList = badonaviData?.matchesByDisc[disc] ?? [];
+          if (badonaviList.length > 0) {
+            candidates.push({
+              source: 'badonavi',
+              priority: 2,
+              matches: badonaviList,
+              bestTier: badonaviList.reduce((min, m) => Math.min(min, m.roundTier), 99),
+              url:
+                badonaviData?.eventUrlByDisc[disc] ??
+                (item.badonavi ? `https://en.badminton-navi.net${item.badonavi.detailPath}` : sourceUrl),
+            });
+          }
+
+          const wikiList = wikiMatchesByDisc?.[disc] ?? [];
+          if (wikiList.length > 0) {
+            candidates.push({
+              source: 'wiki',
+              priority: 1,
+              matches: wikiList,
+              bestTier: wikiList.reduce((min, m) => Math.min(min, m.roundTier), 99),
+              url: item.wikiEv?.drawPageTitle
+                ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
+                : sourceUrl,
+            });
+          }
+
+          if (candidates.length === 0) continue;
+
+          // Prefer official BWF Extranet whenever it has matches, otherwise pick deepest round / most matches
+          const extranetCandidate = candidates.find((c) => c.source === 'extranet');
+          let chosen = extranetCandidate;
+          if (!chosen) {
+            candidates.sort(
+              (a, b) =>
+                a.bestTier - b.bestTier ||
+                b.matches.length - a.matches.length ||
+                b.priority - a.priority,
+            );
+            chosen = candidates[0];
+          }
+          if (chosen.source === 'badonavi') {
+            usedBadonaviAsPrimary = true;
+          }
+
+          tournamentObj.matchCount += chosen.matches.length;
+          totalMatchesProcessed += chosen.matches.length;
           tournamentObj.activeDisciplines.push(disc);
 
           const progressList = evaluateDisciplineProgress(
-            chosenMatches,
+            chosen.matches,
             tournamentObj,
             disc,
-            chosenUrl,
+            chosen.url,
           );
           progressByDiscipline[disc].push(...progressList);
         }
 
-        const anyChampion = (['MS', 'WS', 'MD', 'WD', 'XD'] as DisciplineCode[]).some((d) =>
+        if (
+          usedBadonaviAsPrimary &&
+          item.badonavi &&
+          !item.extranet &&
+          !item.bpCard &&
+          !item.wikiEv?.drawPageTitle
+        ) {
+          tournamentObj.sourceUrl = `https://en.badminton-navi.net${item.badonavi.detailPath}`;
+        }
+
+        const anyChampion = VALID_DISCIPLINES.some((d) =>
           progressByDiscipline[d].some(
             (p) => p.tournamentId === tournamentObj.id && p.status === 'Champion',
           ),
@@ -3119,107 +3566,15 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       }
     }
 
-    // 2. Supplement with any additional current-week Badonavi tournaments not already covered above
-    const extraBadonavi = badonaviListings.filter(
-      (listing) => !tournaments.some((t) => sameTournamentName(t.name, listing.name)),
-    );
-    for (let tIdx = 0; tIdx < extraBadonavi.length; tIdx += 2) {
-      const tournamentBatch = extraBadonavi.slice(tIdx, tIdx + 2);
-      await Promise.all(
-        tournamentBatch.map(async (listing) => {
-          const wikiMeta = matchWikiMeta(listing.name, wikiCurrent.events);
-          const gradeCode =
-            wikiMeta?.gradeCode ??
-            classifyBwfGrade(listing.name, wikiMeta?.level ?? '', wikiMeta?.prizeMoney ?? '');
-          const gradeRow = BWF_V6_POINTS_TABLE[gradeCode];
-          const slug = slugifyTournament(listing.name);
-          const bwfResultsUrl = `https://bwfbadminton.com/tournament/${slug}/results/${window.todayIso}`;
-
-          const tournamentObj: CurrentWeekTournament = {
-            id: listing.id,
-            name: listing.name,
-            gradeCode,
-            gradeLabel: gradeRow.gradeGroup,
-            levelLabel: wikiMeta?.level || gradeRow.levelLabel,
-            host: wikiMeta?.host || listing.host || 'International',
-            venue: wikiMeta?.venue || '',
-            startDate: listing.startDate,
-            endDate: listing.endDate,
-            prizeMoney: wikiMeta?.prizeMoney ?? null,
-            winnerPoints: gradeRow.points[0],
-            runnerUpPoints: gradeRow.points[1],
-            semiPoints: gradeRow.points[2],
-            qfPoints: gradeRow.points[3],
-            bwfResultsUrl,
-            sourceUrl: `https://en.badminton-navi.net${listing.detailPath}`,
-            matchCount: 0,
-            status:
-              window.todayIso > listing.endDate
-                ? 'Completed'
-                : window.todayIso === listing.endDate
-                  ? 'Finals Day'
-                  : 'In Progress',
-            activeDisciplines: [],
-          };
-
-          try {
-            const detailRes = await fetch(`https://en.badminton-navi.net${listing.detailPath}`, {
-              headers: { 'User-Agent': BROWSER_USER_AGENT },
-              signal: AbortSignal.timeout(8000),
-            });
-            if (detailRes.ok) {
-              const detailHtml = await detailRes.text();
-              const h2Regex = /<h2[^>]*id="(\d+)"[^>]*>([\s\S]*?)<\/h2>/gi;
-              const eventLinks: Array<{ discipline: DisciplineCode; eventPath: string }> = [];
-              let hm: RegExpExecArray | null;
-              while ((hm = h2Regex.exec(detailHtml)) !== null) {
-                const eventId = hm[1];
-                const titleText = decodeHtmlEntities(hm[2].replace(/<[^>]+>/g, ''));
-                const disc = mapEventHeaderToDiscipline(titleText);
-                if (!disc) continue;
-                const eventPath = `/matches/result/${listing.id}/${eventId}`;
-                if (!eventLinks.some((e) => e.discipline === disc)) {
-                  eventLinks.push({ discipline: disc, eventPath });
-                }
-              }
-
-              for (let eIdx = 0; eIdx < eventLinks.length; eIdx += 3) {
-                const discBatch = eventLinks.slice(eIdx, eIdx + 3);
-                await Promise.all(
-                  discBatch.map(async ({ discipline, eventPath }) => {
-                    const matches = await fetchAllMatchesForEvent(eventPath, 3);
-                    if (matches.length === 0) return;
-                    tournamentObj.matchCount += matches.length;
-                    totalMatchesProcessed += matches.length;
-                    if (!tournamentObj.activeDisciplines.includes(discipline)) {
-                      tournamentObj.activeDisciplines.push(discipline);
-                    }
-                    const eventResultUrl = `https://en.badminton-navi.net${eventPath}`;
-                    const progressList = evaluateDisciplineProgress(
-                      matches,
-                      tournamentObj,
-                      discipline,
-                      eventResultUrl,
-                    );
-                    progressByDiscipline[discipline].push(...progressList);
-                  }),
-                );
-              }
-            }
-          } catch {
-            // Keep card
-          }
-          tournaments.push(tournamentObj);
-        }),
-      );
-    }
-
     // Sort tournaments by highest BWF grade (Winner points descending)
     tournaments.sort((a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name));
 
-    const dataSourceNote = bwfDirect.reachable
-      ? `Synced directly from corporate.bwfbadminton.com calendar (${window.year}) and live tournament result feeds.`
-      : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${window.year} BWF Season Calendar, scored under ${BWF_V6_SPEC_VERSION}.`;
+    const hasExtranetDirect = extranetTournaments.length > 0;
+    const dataSourceNote = hasExtranetDirect
+      ? `Synced directly from official BWF Extranet (extranet-lv.bwfbadminton.com) live tournament feeds, scored under ${BWF_V6_SPEC_VERSION}.`
+      : bwfDirect.reachable
+        ? `Synced directly from corporate.bwfbadminton.com calendar (${window.year}) and live tournament result feeds.`
+        : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${window.year} BWF Season Calendar, scored under ${BWF_V6_SPEC_VERSION}.`;
 
     const dataset: LiveWeekDataset = {
       window,
@@ -3228,7 +3583,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       expiringByDiscipline,
       prevYearActiveByDiscipline,
       totalMatchesProcessed,
-      bwfDirectReachable: bwfDirect.reachable,
+      bwfDirectReachable: hasExtranetDirect || bwfDirect.reachable,
       dataSourceNote,
       fetchedAt: new Date().toISOString(),
     };

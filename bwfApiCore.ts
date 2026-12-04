@@ -8,8 +8,10 @@ import {
   buildPlayerLivePointsBreakdown,
   classifyBwfGrade,
   computeLiveProjectionForEntry,
+  fetchBadonavi,
   fetchPlayersTenthBestFloors,
   fetchSinglePlayerFloorWithBreakdown,
+  ingestExtranetSyncPayload,
   loadLiveWeekDataset,
   matchAllPlayerRecords,
   matchPlayerRecord,
@@ -21,6 +23,15 @@ import type {
   ParsedPriorTournament,
   PlayerFloorRequest,
 } from './bwfLiveEngine.ts';
+import {
+  fetchExtranetRankingsForDiscipline,
+  isChromiumClientRuntime,
+} from './bwfExtranet.ts';
+import type {
+  ExtranetDisciplineCode,
+  ExtranetRankingEntry,
+  ExtranetRankingsSyncPayload,
+} from './bwfExtranet.ts';
 
 export interface ApiResult {
   status: number;
@@ -268,6 +279,7 @@ const SEARCH_SCAN_BUCKETS = 5; // Top 250 for instant search / country / custom 
 const badonaviBucketCache = new Map<string, CacheRecord<BadonaviBucket>>();
 const badonaviBucketInFlight = new Map<string, Promise<BadonaviBucket>>();
 const exactTotalByDiscipline = new Map<string, number>();
+let badonaviCooldownUntil = 0;
 
 interface BadmintonPeopleSnapshot {
   asOfDate: string;
@@ -287,6 +299,291 @@ let raceSnapshotPromise: Promise<Record<string, RankedEntry[]>> | null = null;
 
 const profileCache = new Map<string, CacheRecord<Record<string, unknown>>>();
 const compareCache = new Map<string, CacheRecord<Record<string, unknown>>>();
+
+const extranetRankingsCache = new Map<string, CacheRecord<ExtranetRankingsSyncPayload>>();
+const extranetRankingsInFlight = new Map<string, Promise<ExtranetRankingsSyncPayload | null>>();
+
+function sanitizeExtranetRankingEntry(raw: unknown): ExtranetRankingEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const rank = typeof obj.rank === 'number' && Number.isFinite(obj.rank) ? Math.round(obj.rank) : 0;
+  if (rank < 1 || rank > 10000) return null;
+
+  const points =
+    typeof obj.points === 'number' && Number.isFinite(obj.points) ? Math.round(obj.points) : -1;
+  if (points < 0 || points > 500000) return null;
+
+  const name = typeof obj.name === 'string' ? obj.name.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+  if (!name) return null;
+
+  const rawCode =
+    typeof obj.countryCode === 'string'
+      ? obj.countryCode.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)
+      : '';
+  const countryCode = rawCode.length >= 2 ? rawCode : 'INT';
+  const rawCountryName =
+    typeof obj.countryName === 'string' ? obj.countryName.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const countryName = rawCountryName || COUNTRY_NAMES[countryCode] || countryCode;
+
+  const previousRank =
+    typeof obj.previousRank === 'number' &&
+    Number.isFinite(obj.previousRank) &&
+    obj.previousRank >= 1 &&
+    obj.previousRank <= 10000
+      ? Math.round(obj.previousRank)
+      : null;
+
+  const rankChange =
+    typeof obj.rankChange === 'number' &&
+    Number.isFinite(obj.rankChange) &&
+    Math.abs(obj.rankChange) <= 10000
+      ? Math.round(obj.rankChange)
+      : previousRank !== null
+        ? previousRank - rank
+        : 0;
+
+  const tournamentsCount =
+    typeof obj.tournamentsCount === 'number' &&
+    Number.isFinite(obj.tournamentsCount) &&
+    obj.tournamentsCount >= 0 &&
+    obj.tournamentsCount <= 200
+      ? Math.round(obj.tournamentsCount)
+      : undefined;
+
+  const playerId =
+    typeof obj.playerId === 'string' && obj.playerId.trim()
+      ? obj.playerId.trim().slice(0, 40)
+      : undefined;
+
+  return {
+    rank,
+    previousRank,
+    rankChange,
+    name,
+    countryCode,
+    countryName,
+    points,
+    tournamentsCount,
+    playerId,
+  };
+}
+
+export function ingestExtranetRankingsPayload(
+  raw: Record<string, unknown>,
+): { accepted: boolean; reason?: string; discipline?: string; entryCount?: number; totalCount?: number } {
+  const discipline = String(raw.discipline ?? '').toUpperCase().trim();
+  if (!VALID_DISCIPLINES.has(discipline)) {
+    return { accepted: false, reason: 'Invalid discipline. Expected MS, WS, MD, WD, or XD.' };
+  }
+
+  if (!Array.isArray(raw.entries)) {
+    return { accepted: false, reason: 'Missing entries array.' };
+  }
+  if (raw.entries.length === 0) {
+    return { accepted: false, reason: 'Entries array cannot be empty.' };
+  }
+  if (raw.entries.length > 2000) {
+    return { accepted: false, reason: 'Entries array exceeds maximum batch size (2000).' };
+  }
+
+  const sanitized: ExtranetRankingEntry[] = [];
+  for (const item of raw.entries) {
+    const parsed = sanitizeExtranetRankingEntry(item);
+    if (parsed) sanitized.push(parsed);
+  }
+  if (sanitized.length === 0) {
+    return { accepted: false, reason: 'No valid ranking entries found in payload.' };
+  }
+
+  const mode = raw.mode === 'merge' ? 'merge' : 'replace';
+  const incomingTotal =
+    typeof raw.totalCount === 'number' && Number.isFinite(raw.totalCount) && raw.totalCount > 0
+      ? Math.min(20000, Math.round(raw.totalCount))
+      : sanitized.length;
+  const weekLabel =
+    typeof raw.weekLabel === 'string' && raw.weekLabel.trim()
+      ? raw.weekLabel.trim().slice(0, 120)
+      : null;
+  const asOfDate =
+    typeof raw.asOfDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.asOfDate.trim())
+      ? raw.asOfDate.trim()
+      : null;
+  const fetchedAt =
+    typeof raw.fetchedAt === 'string' && !Number.isNaN(Date.parse(raw.fetchedAt))
+      ? raw.fetchedAt
+      : new Date().toISOString();
+
+  const existing = extranetRankingsCache.get(discipline)?.data ?? null;
+  let finalEntries = sanitized;
+  let finalTotal = Math.max(incomingTotal, sanitized.length);
+
+  if (mode === 'merge' && existing) {
+    const mergedMap = new Map<string, ExtranetRankingEntry>();
+    for (const e of existing.entries) {
+      mergedMap.set(normalizeNameKey(e.name), e);
+    }
+    for (const e of sanitized) {
+      mergedMap.set(normalizeNameKey(e.name), e);
+    }
+    finalEntries = Array.from(mergedMap.values()).sort((a, b) => a.rank - b.rank);
+    finalTotal = Math.max(existing.totalCount, incomingTotal, finalEntries.length);
+  } else {
+    finalEntries = [...sanitized].sort((a, b) => a.rank - b.rank);
+  }
+
+  extranetRankingsCache.set(discipline, {
+    expiresAt: Date.now() + RANKINGS_TTL_MS,
+    data: {
+      discipline: discipline as ExtranetDisciplineCode,
+      totalCount: finalTotal,
+      weekLabel: weekLabel ?? existing?.weekLabel ?? null,
+      asOfDate: asOfDate ?? existing?.asOfDate ?? null,
+      fetchedAt,
+      mode,
+      entries: finalEntries,
+    },
+  });
+
+  // Invalidate cached player profiles for this discipline so lower-ranked players pick up fresh data
+  for (const key of profileCache.keys()) {
+    if (key.startsWith(`${discipline}:`)) {
+      profileCache.delete(key);
+    }
+  }
+
+  return {
+    accepted: true,
+    discipline,
+    entryCount: finalEntries.length,
+    totalCount: finalTotal,
+  };
+}
+
+async function loadExtranetRankings(
+  discipline: string,
+  forceRefresh: boolean,
+): Promise<ExtranetRankingsSyncPayload | null> {
+  const cached = extranetRankingsCache.get(discipline);
+  // In server mode, browser client syncs fresh Extranet rankings into extranetRankingsCache
+  // just before calling /api/rankings?refresh=true, so always serve fresh cache when valid.
+  if (cached && cached.expiresAt > Date.now() && (!forceRefresh || !isChromiumClientRuntime())) {
+    return cached.data;
+  }
+
+  if (!isChromiumClientRuntime()) {
+    // Return stale synced data if present rather than dropping back to Top 100
+    return cached?.data ?? null;
+  }
+
+  const inFlight = extranetRankingsInFlight.get(discipline);
+  if (inFlight) return inFlight;
+
+  const task = fetchExtranetRankingsForDiscipline(discipline as ExtranetDisciplineCode, {
+    targetCount: 500,
+  })
+    .then((payload) => {
+      if (payload && payload.entries.length > 0) {
+        extranetRankingsCache.set(discipline, {
+          expiresAt: Date.now() + RANKINGS_TTL_MS,
+          data: payload,
+        });
+        return payload;
+      }
+      return cached?.data ?? null;
+    })
+    .catch(() => cached?.data ?? null)
+    .finally(() => {
+      extranetRankingsInFlight.delete(discipline);
+    });
+
+  extranetRankingsInFlight.set(discipline, task);
+  return task;
+}
+
+function convertExtranetEntriesToRanked(
+  discipline: string,
+  entries: ExtranetRankingEntry[],
+): RankedEntry[] {
+  return entries.map((e) => {
+    const code = e.countryCode || 'INT';
+    return {
+      id: slugifyEntryId(discipline, e.name),
+      rank: e.rank,
+      previousRank: e.previousRank,
+      rankChange: e.rankChange,
+      name: e.name,
+      countryCode: code,
+      countryName: e.countryName || COUNTRY_NAMES[code] || code,
+      points: e.points,
+      pointsDelta: 0,
+      peakRank: null,
+      peakDate: null,
+      atCareerHigh: false,
+      wikiTitles: [],
+      seasonTitles: 0,
+      seasonFinals: 0,
+      seasonSemis: 0,
+      seasonEvents: [],
+      tournamentsCount: e.tournamentsCount,
+    };
+  });
+}
+
+function mergeExtranetAndPrimaryEntries(
+  discipline: string,
+  bpEntries: RankedEntry[],
+  extranetEntries: ExtranetRankingEntry[],
+  wikiEntries: RankedEntry[],
+  raceEntries: RankedEntry[],
+): RankedEntry[] {
+  if (extranetEntries.length === 0) {
+    return bpEntries.length > 0 ? enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries) : [];
+  }
+
+  const extranetRanked = enrichEntriesWithMetadata(
+    convertExtranetEntriesToRanked(discipline, extranetEntries),
+    wikiEntries,
+    raceEntries,
+  );
+
+  if (bpEntries.length === 0) {
+    return extranetRanked;
+  }
+
+  // Merge BadmintonPeople Top-100 profileSlug & exact 52-week tournamentsCount onto Extranet entries
+  const bpEnriched = enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries);
+  const matchedBpKeys = new Set<string>();
+
+  const merged = extranetRanked.map((entry) => {
+    const bpMatch = findMatchingEntry(entry.name, bpEnriched);
+    if (!bpMatch) return entry;
+    matchedBpKeys.add(normalizeNameKey(bpMatch.name));
+    return {
+      ...entry,
+      profileSlug: bpMatch.profileSlug ?? entry.profileSlug ?? null,
+      tournamentsCount: entry.tournamentsCount ?? bpMatch.tournamentsCount,
+      countryCode: entry.countryCode !== 'INT' ? entry.countryCode : bpMatch.countryCode,
+      countryName: entry.countryCode !== 'INT' ? entry.countryName : bpMatch.countryName,
+      previousRank: entry.previousRank ?? bpMatch.previousRank,
+      rankChange: entry.rankChange !== 0 ? entry.rankChange : bpMatch.rankChange,
+    };
+  });
+
+  // Preserve any Top-100 BadmintonPeople player not yet present in a partial Extranet sync
+  const coveredRanks = new Set(merged.map((e) => e.rank));
+  for (const bp of bpEnriched) {
+    if (
+      !coveredRanks.has(bp.rank) &&
+      !matchedBpKeys.has(normalizeNameKey(bp.name)) &&
+      !findMatchingEntry(bp.name, merged)
+    ) {
+      merged.push(bp);
+    }
+  }
+
+  merged.sort((a, b) => a.rank - b.rank || b.points - a.points);
+  return merged;
+}
 
 function slugifyEntryId(discipline: string, name: string): string {
   const normalized = name
@@ -559,10 +856,7 @@ async function fetchBadonaviBucket(
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetch(url, {
-          headers: { 'User-Agent': BROWSER_USER_AGENT },
-          signal: AbortSignal.timeout(10000),
-        });
+        const res = await fetchBadonavi(url, 10000);
         if (!res.ok) {
           throw new Error(`Live BWF rankings source returned HTTP ${res.status}.`);
         }
@@ -579,6 +873,10 @@ async function fetchBadonaviBucket(
           await new Promise((r) => setTimeout(r, 350));
         }
       }
+    }
+    // Preserve stale cached bucket if Badonavi is transiently unreachable so pagination never collapses to Top 100
+    if (cached) {
+      return cached.data;
     }
     throw lastError instanceof Error
       ? lastError
@@ -1502,24 +1800,23 @@ export function handleRankings(
       }
 
       if (forceRefresh) {
-        for (const k of badonaviBucketCache.keys()) {
-          if (k.startsWith(`${discipline}:`)) badonaviBucketCache.delete(k);
-        }
-        exactTotalByDiscipline.delete(discipline);
         badmintonPeopleCache = null;
       }
 
       // LIVE CALCULATED RANKING MODE (BWF Section 5.3.3.1 — 26 April 2026 V6.0)
       if (mode === 'live') {
         const discKey = discipline as LiveDisciplineCode;
-        const [liveWeek, bpSnapshot, wikiMap, raceMap, bucket0Result] = await Promise.all([
-          loadLiveWeekDataset(forceRefresh),
-          loadBadmintonPeopleRankings(forceRefresh),
-          loadWikiWorldMeta(false),
-          loadRaceSnapshot(false),
-          fetchBadonaviBucket(discipline, 0, forceRefresh).catch(() => null),
-        ]);
+        const [liveWeek, extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0Result] =
+          await Promise.all([
+            loadLiveWeekDataset(forceRefresh),
+            loadExtranetRankings(discipline, forceRefresh),
+            loadBadmintonPeopleRankings(forceRefresh),
+            loadWikiWorldMeta(false),
+            loadRaceSnapshot(false),
+            fetchBadonaviBucket(discipline, 0, forceRefresh).catch(() => null),
+          ]);
 
+        const extranetEntries = extranetRankings?.entries ?? [];
         const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
         const wikiEntries = wikiMap[discipline]?.entries ?? [];
         const raceEntries = raceMap[discipline] ?? [];
@@ -1529,13 +1826,21 @@ export function handleRankings(
 
         let basePool: RankedEntry[] = [];
         let maxOffset = 0;
+        let badonaviMultiPageHealthy = false;
+        const badonaviAllowed = Date.now() >= badonaviCooldownUntil;
 
-        if (bpEntries.length > 0) {
-          // Primary reliable baseline: Official Top 100 with exact 52-week tournament counts & profile slugs
-          basePool = enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries);
+        if (extranetEntries.length > 0 || bpEntries.length > 0) {
+          // Primary reliable baseline: Official BWF Extranet (Top 500+) merged with BadmintonPeople Top 100 profile slugs
+          basePool = mergeExtranetAndPrimaryEntries(
+            discipline,
+            bpEntries,
+            extranetEntries,
+            wikiEntries,
+            raceEntries,
+          );
 
-          // If Badonavi is also reachable, merge weekly pointsDelta onto Top 100 and extend ranks 101..250+
-          if (bucket0Result && bucket0Result.entries.length > 0) {
+          // If Badonavi is also reachable, merge weekly pointsDelta and extend beyond synced pool if deeper
+          if (badonaviAllowed && bucket0Result && bucket0Result.entries.length > 0) {
             maxOffset = bucket0Result.maxOffset;
             const LIVE_POOL_BUCKETS = 5;
             const maxLiveBucket = Math.min(
@@ -1543,14 +1848,25 @@ export function handleRankings(
               Math.floor(bucket0Result.maxOffset / BUCKET_SIZE),
             );
             const extraBuckets: BadonaviBucket[] = [];
+            let bucketFailures = 0;
             for (let b = 1; b <= maxLiveBucket; b += 2) {
               const batch = [b, b + 1].filter((idx) => idx <= maxLiveBucket);
               const settled = await Promise.allSettled(
                 batch.map((idx) => fetchBadonaviBucket(discipline, idx, forceRefresh)),
               );
               for (const item of settled) {
-                if (item.status === 'fulfilled') extraBuckets.push(item.value);
+                if (item.status === 'fulfilled') {
+                  extraBuckets.push(item.value);
+                } else {
+                  bucketFailures += 1;
+                }
               }
+            }
+            if (maxLiveBucket > 0 && extraBuckets.length === 0 && bucketFailures > 0) {
+              badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
+              badonaviMultiPageHealthy = false;
+            } else {
+              badonaviMultiPageHealthy = maxLiveBucket === 0 || extraBuckets.length > 0;
             }
 
             const allBadonavi = [
@@ -1562,15 +1878,20 @@ export function handleRankings(
               return bm ? { ...e, pointsDelta: bm.pointsDelta } : e;
             });
 
-            // Append ranks 101+ from Badonavi with real official points
-            const beyond100 = enrichEntriesWithMetadata(
-              allBadonavi.filter((e) => e.rank > basePool.length && e.points > 0),
+            const maxExistingRank = basePool.reduce((m, e) => Math.max(m, e.rank), 0);
+            const beyondPool = enrichEntriesWithMetadata(
+              allBadonavi.filter(
+                (e) =>
+                  e.rank > maxExistingRank &&
+                  e.points > 0 &&
+                  !findMatchingEntry(e.name, basePool),
+              ),
               wikiEntries,
               raceEntries,
             );
-            basePool.push(...beyond100);
+            basePool.push(...beyondPool);
           }
-        } else if (bucket0Result && bucket0Result.entries.length > 0) {
+        } else if (badonaviAllowed && bucket0Result && bucket0Result.entries.length > 0) {
           maxOffset = bucket0Result.maxOffset;
           const LIVE_POOL_BUCKETS = 5;
           const maxLiveBucket = Math.min(
@@ -1578,14 +1899,25 @@ export function handleRankings(
             Math.floor(bucket0Result.maxOffset / BUCKET_SIZE),
           );
           const extraBuckets: BadonaviBucket[] = [];
+          let bucketFailures = 0;
           for (let b = 1; b <= maxLiveBucket; b += 2) {
             const batch = [b, b + 1].filter((idx) => idx <= maxLiveBucket);
             const settled = await Promise.allSettled(
               batch.map((idx) => fetchBadonaviBucket(discipline, idx, forceRefresh)),
             );
             for (const item of settled) {
-              if (item.status === 'fulfilled') extraBuckets.push(item.value);
+              if (item.status === 'fulfilled') {
+                extraBuckets.push(item.value);
+              } else {
+                bucketFailures += 1;
+              }
             }
+          }
+          if (maxLiveBucket > 0 && extraBuckets.length === 0 && bucketFailures > 0) {
+            badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
+            badonaviMultiPageHealthy = false;
+          } else {
+            badonaviMultiPageHealthy = maxLiveBucket === 0 || extraBuckets.length > 0;
           }
 
           basePool = [...enrichEntriesWithMetadata(bucket0Result.entries, wikiEntries, raceEntries)];
@@ -1603,10 +1935,12 @@ export function handleRankings(
           entries: basePool,
           maxOffset,
           weekLabel:
+            extranetRankings?.weekLabel ??
             bpSnapshot?.weekLabel ??
             wikiMap[discipline]?.weekLabel ??
             'Official BWF World Rankings',
-          fetchedAt: bpSnapshot?.fetchedAt ?? new Date().toISOString(),
+          fetchedAt:
+            extranetRankings?.fetchedAt ?? bpSnapshot?.fetchedAt ?? new Date().toISOString(),
         };
 
         // Resolve exact 52-week 10th-best & 11th-best tournament floors (BWF Clause 2.2, 5.1 & 5.2)
@@ -1693,7 +2027,9 @@ export function handleRankings(
           (e) => (e.earnedThisWeek ?? 0) > 0 || (e.expiringPoints ?? 0) > 0,
         ).length;
 
-        const hasBadonaviCatalog = Boolean(bucket0Result && bucket0Result.entries.length > 0);
+        const hasBadonaviCatalog = Boolean(
+          badonaviMultiPageHealthy && bucket0Result && bucket0Result.entries.length > 0,
+        );
         const estimatedTotal = hasBadonaviCatalog
           ? (exactTotalByDiscipline.get(discipline) ??
             Math.max(bucket0.maxOffset + BUCKET_SIZE, rerankedPool.length))
@@ -1715,7 +2051,7 @@ export function handleRankings(
           if (endIdx <= rerankedPool.length || !hasBadonaviCatalog) {
             pageEntries = rerankedPool.slice(startIdx, endIdx);
           } else {
-            // Seamlessly extend pagination beyond the Top 250 live re-ranked pool across the full Badonavi catalog
+            // Seamlessly extend pagination beyond the live re-ranked pool across Badonavi when reachable
             const firstBucket = Math.floor(startIdx / BUCKET_SIZE);
             const lastBucket = Math.floor((endIdx - 1) / BUCKET_SIZE);
             const bucketsToFetch: number[] = [];
@@ -1724,48 +2060,64 @@ export function handleRankings(
             }
             const fetchedBuckets = await Promise.all(
               bucketsToFetch.map((b) =>
-                b === 0 ? Promise.resolve(bucket0) : fetchBadonaviBucket(discipline, b, forceRefresh),
+                b === 0
+                  ? Promise.resolve(bucket0)
+                  : fetchBadonaviBucket(discipline, b, forceRefresh).catch(() => null),
               ),
             );
-            totalCount =
-              exactTotalByDiscipline.get(discipline) ??
-              Math.max(bucket0.maxOffset + BUCKET_SIZE, rerankedPool.length);
-            totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-            safePage = Math.min(pageParam, totalPages);
+            const validBuckets = fetchedBuckets.filter(
+              (b): b is BadonaviBucket => Boolean(b && b.entries.length > 0),
+            );
 
-            const combined: RankedEntry[] = [];
-            for (const b of fetchedBuckets) {
-              const enriched = enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries);
-              for (const entry of enriched) {
-                const proj = computeLiveProjectionForEntry(
-                  {
-                    id: entry.id,
-                    rank: entry.rank,
-                    name: entry.name,
-                    countryCode: entry.countryCode,
-                    points: entry.points,
-                  },
-                  discProgress,
-                  discExpiring,
-                );
-                combined.push({
-                  ...entry,
-                  officialRank: proj.officialRank,
-                  officialPoints: proj.officialPoints,
-                  points: proj.projectedPoints,
-                  pointsDelta: proj.projectedDelta,
-                  earnedThisWeek: proj.earnedThisWeek,
-                  expiringPoints: proj.expiringPoints,
-                  projectedDelta: proj.projectedDelta,
-                  liveActivity: proj.liveActivity,
-                  previousRank: entry.rank,
-                  rankChange: 0,
-                });
+            if (validBuckets.length === 0) {
+              // Badonavi failed on deeper bucket: enter cooldown and gracefully clamp to available pool
+              badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
+              totalCount = rerankedPool.length;
+              totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+              safePage = Math.min(pageParam, totalPages);
+              const clampedStart = (safePage - 1) * pageSize;
+              pageEntries = rerankedPool.slice(clampedStart, clampedStart + pageSize);
+            } else {
+              totalCount =
+                exactTotalByDiscipline.get(discipline) ??
+                Math.max(bucket0.maxOffset + BUCKET_SIZE, rerankedPool.length);
+              totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+              safePage = Math.min(pageParam, totalPages);
+
+              const combined: RankedEntry[] = [];
+              for (const b of validBuckets) {
+                const enriched = enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries);
+                for (const entry of enriched) {
+                  const proj = computeLiveProjectionForEntry(
+                    {
+                      id: entry.id,
+                      rank: entry.rank,
+                      name: entry.name,
+                      countryCode: entry.countryCode,
+                      points: entry.points,
+                    },
+                    discProgress,
+                    discExpiring,
+                  );
+                  combined.push({
+                    ...entry,
+                    officialRank: proj.officialRank,
+                    officialPoints: proj.officialPoints,
+                    points: proj.projectedPoints,
+                    pointsDelta: proj.projectedDelta,
+                    earnedThisWeek: proj.earnedThisWeek,
+                    expiringPoints: proj.expiringPoints,
+                    projectedDelta: proj.projectedDelta,
+                    liveActivity: proj.liveActivity,
+                    previousRank: entry.rank,
+                    rankChange: 0,
+                  });
+                }
               }
+              const bucketBaseOffset = firstBucket * BUCKET_SIZE;
+              const localStart = Math.max(0, (safePage - 1) * pageSize - bucketBaseOffset);
+              pageEntries = combined.slice(localStart, localStart + pageSize);
             }
-            const bucketBaseOffset = firstBucket * BUCKET_SIZE;
-            const localStart = Math.max(0, (safePage - 1) * pageSize - bucketBaseOffset);
-            pageEntries = combined.slice(localStart, localStart + pageSize);
           }
         } else {
           searchScopeCount = rerankedPool.length;
@@ -1839,6 +2191,14 @@ export function handleRankings(
               title: `BWF ${liveWeek.window.year} Tournament Calendar`,
               uri: liveWeek.window.bwfCalendarUrl,
             },
+            ...(extranetEntries.length > 0
+              ? [
+                  {
+                    title: 'BWF Official World Rankings (Extranet)',
+                    uri: 'https://bwfbadminton.com/rankings/?id=2',
+                  },
+                ]
+              : []),
             {
               title: 'BWF World Rankings & Live Match Results',
               uri: 'https://www.badmintonpeople.com/world-rankings/',
@@ -1926,22 +2286,32 @@ export function handleRankings(
         return;
       }
 
-      // WORLD RANKINGS MODE (Official Top 100 via BadmintonPeople + Full 1,200-2,200+ catalog via Badonavi when reachable)
-      const [bpSnapshot, wikiMap, raceMap, bucket0Result] = await Promise.all([
+      // WORLD RANKINGS MODE (Official BWF Extranet Top 500+ merged with BadmintonPeople Top 100 + Badonavi when reachable)
+      const [extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0Result] = await Promise.all([
+        loadExtranetRankings(discipline, forceRefresh),
         loadBadmintonPeopleRankings(forceRefresh),
         loadWikiWorldMeta(false),
         loadRaceSnapshot(false),
         fetchBadonaviBucket(discipline, 0, forceRefresh).catch(() => null),
       ]);
 
+      const extranetEntries = extranetRankings?.entries ?? [];
       const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
       const wikiEntries = wikiMap[discipline]?.entries ?? [];
       const raceEntries = raceMap[discipline] ?? [];
 
-      const hasBadonavi = Boolean(bucket0Result && bucket0Result.entries.length > 0);
+      const hasBadonavi = Boolean(
+        Date.now() >= badonaviCooldownUntil && bucket0Result && bucket0Result.entries.length > 0,
+      );
       const primaryTopList =
-        bpEntries.length > 0
-          ? enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries)
+        extranetEntries.length > 0 || bpEntries.length > 0
+          ? mergeExtranetAndPrimaryEntries(
+              discipline,
+              bpEntries,
+              extranetEntries,
+              wikiEntries,
+              raceEntries,
+            )
           : hasBadonavi && bucket0Result
             ? enrichEntriesWithMetadata(bucket0Result.entries, wikiEntries, raceEntries)
             : enrichEntriesWithMetadata(wikiEntries, wikiEntries, raceEntries);
@@ -1955,10 +2325,12 @@ export function handleRankings(
               entries: primaryTopList,
               maxOffset: 0,
               weekLabel:
+                extranetRankings?.weekLabel ??
                 bpSnapshot?.weekLabel ??
                 wikiMap[discipline]?.weekLabel ??
                 'Official BWF World Rankings',
-              fetchedAt: bpSnapshot?.fetchedAt ?? new Date().toISOString(),
+              fetchedAt:
+                extranetRankings?.fetchedAt ?? bpSnapshot?.fetchedAt ?? new Date().toISOString(),
             };
 
       const estimatedTotal = hasBadonavi
@@ -1994,24 +2366,38 @@ export function handleRankings(
 
           const fetchedBuckets = await Promise.all(
             bucketsToFetch.map((b) =>
-              b === 0 ? Promise.resolve(bucket0) : fetchBadonaviBucket(discipline, b, forceRefresh),
+              b === 0
+                ? Promise.resolve(bucket0)
+                : fetchBadonaviBucket(discipline, b, forceRefresh).catch(() => null),
             ),
           );
+          const validBuckets = fetchedBuckets.filter(
+            (b): b is BadonaviBucket => Boolean(b && b.entries.length > 0),
+          );
 
-          totalCount =
-            exactTotalByDiscipline.get(discipline) ??
-            Math.max(bucket0.maxOffset + BUCKET_SIZE, primaryTopList.length);
-          totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-          safePage = Math.min(pageParam, totalPages);
+          if (validBuckets.length === 0) {
+            badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
+            totalCount = primaryTopList.length;
+            totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+            safePage = Math.min(pageParam, totalPages);
+            const clampedStart = (safePage - 1) * pageSize;
+            pageEntries = primaryTopList.slice(clampedStart, clampedStart + pageSize);
+          } else {
+            totalCount =
+              exactTotalByDiscipline.get(discipline) ??
+              Math.max(bucket0.maxOffset + BUCKET_SIZE, primaryTopList.length);
+            totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+            safePage = Math.min(pageParam, totalPages);
 
-          const combined: RankedEntry[] = [];
-          for (const b of fetchedBuckets) {
-            combined.push(...enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries));
+            const combined: RankedEntry[] = [];
+            for (const b of validBuckets) {
+              combined.push(...enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries));
+            }
+
+            const bucketBaseOffset = firstBucket * BUCKET_SIZE;
+            const localStart = Math.max(0, (safePage - 1) * pageSize - bucketBaseOffset);
+            pageEntries = combined.slice(localStart, localStart + pageSize);
           }
-
-          const bucketBaseOffset = firstBucket * BUCKET_SIZE;
-          const localStart = Math.max(0, (safePage - 1) * pageSize - bucketBaseOffset);
-          pageEntries = combined.slice(localStart, localStart + pageSize);
         }
       } else {
         let topPool: RankedEntry[] = [...primaryTopList];
@@ -2128,13 +2514,15 @@ export function handlePlayerProfile(
         return;
       }
 
-      const [liveWeek, bpSnapshot, wikiMap, raceMap, bucket0] = await Promise.all([
-        loadLiveWeekDataset(false),
-        loadBadmintonPeopleRankings(false),
-        loadWikiWorldMeta(false),
-        loadRaceSnapshot(false),
-        fetchBadonaviBucket(discipline, 0, false).catch(() => null),
-      ]);
+      const [liveWeek, extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0] =
+        await Promise.all([
+          loadLiveWeekDataset(false),
+          loadExtranetRankings(discipline, false),
+          loadBadmintonPeopleRankings(false),
+          loadWikiWorldMeta(false),
+          loadRaceSnapshot(false),
+          fetchBadonaviBucket(discipline, 0, false).catch(() => null),
+        ]);
 
       const cacheKey = `${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`;
       const cached = profileCache.get(cacheKey);
@@ -2143,19 +2531,26 @@ export function handlePlayerProfile(
         return;
       }
 
+      const extranetEntries = extranetRankings?.entries ?? [];
       const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
       const wikiEntries = wikiMap[discipline]?.entries ?? [];
       const raceEntries = raceMap[discipline] ?? [];
       const topList =
-        bpEntries.length > 0
-          ? enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries)
+        extranetEntries.length > 0 || bpEntries.length > 0
+          ? mergeExtranetAndPrimaryEntries(
+              discipline,
+              bpEntries,
+              extranetEntries,
+              wikiEntries,
+              raceEntries,
+            )
           : bucket0
             ? enrichEntriesWithMetadata(bucket0.entries, wikiEntries, raceEntries)
             : wikiEntries;
 
       const matchedEntry =
         findMatchingEntry(name, topList) ?? findMatchingEntry(name, wikiEntries) ?? null;
-      const top50 = topList;
+      const top50 = topList.slice(0, 100);
 
       // Kick off 52-week tournament breakdown fetch in parallel with Wikipedia bios
       const discKey = discipline as LiveDisciplineCode;
@@ -2506,6 +2901,41 @@ export function handleCompare(
   });
 }
 
+export async function handleExtranetSync(
+  body: Record<string, unknown>,
+): Promise<ApiResult> {
+  return runWithResponder(async (res) => {
+    const result = ingestExtranetSyncPayload(body);
+    if (!result.accepted) {
+      res.status(400).json({ error: result.reason || 'Invalid Extranet sync payload.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      tournamentCount: result.tournamentCount,
+      matchCount: result.matchCount,
+    });
+  });
+}
+
+export async function handleExtranetRankingsSync(
+  body: Record<string, unknown>,
+): Promise<ApiResult> {
+  return runWithResponder(async (res) => {
+    const result = ingestExtranetRankingsPayload(body);
+    if (!result.accepted) {
+      res.status(400).json({ error: result.reason || 'Invalid Extranet rankings sync payload.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      discipline: result.discipline,
+      entryCount: result.entryCount,
+      totalCount: result.totalCount,
+    });
+  });
+}
+
 export async function dispatchApiRequest(
   method: string,
   urlPath: string,
@@ -2520,6 +2950,12 @@ export async function dispatchApiRequest(
 
   if (upperMethod === "GET" && parsed.pathname === "/api/tournaments/current-week") {
     return handleCurrentWeekTournaments(query);
+  }
+  if (upperMethod === "POST" && parsed.pathname === "/api/tournaments/extranet-sync") {
+    return handleExtranetSync(body ?? {});
+  }
+  if (upperMethod === "POST" && parsed.pathname === "/api/rankings/extranet-sync") {
+    return handleExtranetRankingsSync(body ?? {});
   }
   if (upperMethod === "GET" && parsed.pathname === "/api/rankings") {
     return handleRankings(query);

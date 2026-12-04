@@ -1,0 +1,1377 @@
+/**
+ * Direct BWF Extranet JSON API Client (`https://extranet-lv.bwfbadminton.com`)
+ *
+ * Follows the `bwf_result_viewer` architecture:
+ * - The Extranet JSON API reflects any `Origin` (`Vary: Origin`), so browser, Chrome Extension,
+ *   Electron renderer, and Android Capacitor WebView clients can fetch official BWF tournament
+ *   calendars, tournament details, and daily match results directly without CORS issues.
+ * - On Android Capacitor, prefers `globalThis.CapacitorWebFetch` (the WebView's original Chromium
+ *   `fetch` before CapacitorHttp patches `window.fetch`) so requests use Chromium's TLS stack
+ *   instead of Android's `HttpURLConnection`, avoiding Cloudflare 403 challenges.
+ */
+
+export const BWF_EXTRANET_BASE = 'https://extranet-lv.bwfbadminton.com';
+
+export const BWF_BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+
+export type ExtranetDisciplineCode = 'MS' | 'WS' | 'MD' | 'WD' | 'XD';
+
+export interface ExtranetMatchRecord {
+  roundRaw: string;
+  roundTier: number;
+  matchDate: string;
+  winnerNames: string[];
+  loserNames: string[];
+  winnerCountry: string;
+  loserCountry: string;
+  score: string;
+  isWalkover: boolean;
+}
+
+export interface ExtranetTournamentPayload {
+  tmtId: string;
+  code: string;
+  name: string;
+  slug: string;
+  category: string;
+  host: string;
+  venue: string;
+  prizeMoney: string | null;
+  startDate: string;
+  endDate: string;
+  bwfResultsUrl: string;
+  matchesByDiscipline: Record<ExtranetDisciplineCode, ExtranetMatchRecord[]>;
+}
+
+export interface ExtranetSyncPayload {
+  weekStart: string;
+  weekEnd: string;
+  todayIso: string;
+  fetchedAt: string;
+  tournaments: ExtranetTournamentPayload[];
+}
+
+interface RawExtranetCalendarItem {
+  id?: number | string | null;
+  name?: string | null;
+  url?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  date?: string | null;
+  location?: string | null;
+  country?: string | null;
+  flag_url?: string | null;
+  category?: string | null;
+}
+
+interface RawExtranetGroupedYearResponse {
+  results?: Array<{
+    month?: string;
+    monthNo?: number;
+    tournaments?: RawExtranetCalendarItem[] | null;
+  }> | null;
+}
+
+interface RawExtranetTournamentDetail {
+  id?: number | string;
+  code?: string;
+  name?: string;
+  start_date?: string;
+  end_date?: string;
+  slug?: string;
+  prize_money?: string;
+  venue_name?: string;
+  venue_address1?: string;
+  tmtLink?: string | null;
+  categoryModel?: { id?: number; name?: string } | null;
+}
+
+interface RawExtranetPlayer {
+  id?: string | number;
+  nameDisplay?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  nameShort?: string | null;
+  countryCode?: string | null;
+  countryName?: string | null;
+}
+
+interface RawExtranetTeam {
+  countryCode?: string | null;
+  teamName?: string | null;
+  players?: RawExtranetPlayer[] | null;
+}
+
+interface RawExtranetScoreSet {
+  home?: number | null;
+  away?: number | null;
+}
+
+interface RawExtranetDayMatch {
+  id?: number | string;
+  code?: string;
+  isTeamMatch?: boolean;
+  scoreStatus?: number;
+  scoreStatusValue?: string | null;
+  winner?: number | null;
+  team1?: RawExtranetTeam | null;
+  team2?: RawExtranetTeam | null;
+  matchTime?: string | null;
+  matchTimeUtc?: string | null;
+  matchStatus?: string | null;
+  matchStatusValue?: string | null;
+  oopRound?: string | null;
+  eventName?: string | null;
+  roundName?: string | null;
+  drawName?: string | null;
+  drawCode?: string | null;
+  matchTypeValue?: string | null;
+  score?: RawExtranetScoreSet[] | null;
+  matches?: RawExtranetDayMatch[] | null;
+}
+
+function isCapacitorNativeRuntime(): boolean {
+  const g = globalThis as { Capacitor?: { isNativePlatform?: () => boolean } };
+  return typeof g.Capacitor?.isNativePlatform === 'function' && g.Capacitor.isNativePlatform() === true;
+}
+
+function getWebViewFetch(): typeof fetch | null {
+  if (!isCapacitorNativeRuntime()) return null;
+  const g = globalThis as { CapacitorWebFetch?: typeof fetch };
+  return typeof g.CapacitorWebFetch === 'function' ? g.CapacitorWebFetch.bind(globalThis) : null;
+}
+
+/** True when running in a Chromium browser, Extension, Electron renderer, or Capacitor WebView. */
+export function isChromiumClientRuntime(): boolean {
+  const g = globalThis as {
+    window?: unknown;
+    chrome?: { runtime?: { id?: string } };
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  return Boolean(
+    typeof g.window !== 'undefined' ||
+      g.chrome?.runtime?.id ||
+      (typeof g.Capacitor?.isNativePlatform === 'function' && g.Capacitor.isNativePlatform()),
+  );
+}
+
+/**
+ * Fetches a BWF Extranet JSON endpoint using the WebView/Chromium network stack.
+ */
+export function bwfExtranetFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+  if (isCapacitorNativeRuntime() && !headers.has('User-Agent')) {
+    headers.set('User-Agent', BWF_BROWSER_USER_AGENT);
+  }
+  const reqInit: RequestInit = { ...init, headers };
+  const webViewFetch = getWebViewFetch();
+  return webViewFetch ? webViewFetch(url, reqInit) : fetch(url, reqInit);
+}
+
+function normalizeWhitespace(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function extractIsoDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+  return m ? m[1] : '';
+}
+
+function datesOverlap(startA: string, endA: string, startB: string, endB: string): boolean {
+  return startA <= endB && endA >= startB;
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function getIsoDateRange(startIso: string, endIso: string): string[] {
+  const dates: string[] = [];
+  if (!startIso || !endIso || startIso > endIso) return dates;
+  let cur = startIso;
+  let guard = 0;
+  while (cur <= endIso && guard < 14) {
+    dates.push(cur);
+    cur = addDaysIso(cur, 1);
+    guard += 1;
+  }
+  return dates;
+}
+
+export function getExtranetTournamentWeekWindow(now = new Date()): {
+  year: number;
+  weekStart: string;
+  weekEnd: string;
+  todayIso: string;
+} {
+  const utc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const day = utc.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(utc);
+  monday.setUTCDate(utc.getUTCDate() + diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+  return {
+    year: monday.getUTCFullYear(),
+    weekStart: monday.toISOString().slice(0, 10),
+    weekEnd: sunday.toISOString().slice(0, 10),
+    todayIso: utc.toISOString().slice(0, 10),
+  };
+}
+
+function isExcludedNonWorldRankingEvent(name: string, category: string): boolean {
+  const combined = `${name} ${category}`.toLowerCase();
+  return /\b(u11|u13|u15|u17|u19|u21|u23|junior|youth|para\b|para-|senior\s+championship|veteran|masters\s+35|world\s+senior|mixed\s+team|team\s+championship|thomas\s+cup|uber\s+cup|sudirman\s+cup)\b/i.test(
+    combined,
+  );
+}
+
+function mapExtranetDiscipline(match: RawExtranetDayMatch): ExtranetDisciplineCode | null {
+  const raw = `${match.eventName ?? ''} ${match.drawName ?? ''} ${match.matchTypeValue ?? ''}`
+    .trim()
+    .toUpperCase();
+  if (!raw) return null;
+  if (/\bU1[13579]\b|\bU2[13]\b|JUNIOR|PARA/.test(raw)) return null;
+  if (/\bMS\b|MEN'?S\s+SINGLES|MEN\s+SINGLES/.test(raw)) return 'MS';
+  if (/\bWS\b|WOMEN'?S\s+SINGLES|WOMEN\s+SINGLES/.test(raw)) return 'WS';
+  if (/\bMD\b|MEN'?S\s+DOUBLES|MEN\s+DOUBLES/.test(raw)) return 'MD';
+  if (/\bWD\b|WOMEN'?S\s+DOUBLES|WOMEN\s+DOUBLES/.test(raw)) return 'WD';
+  if (/\bXD\b|MIXED\s+DOUBLES/.test(raw)) return 'XD';
+  return null;
+}
+
+function isQualificationRound(roundRaw: string, drawName: string): boolean {
+  const combined = `${roundRaw} ${drawName}`.toLowerCase();
+  if (/qualif/.test(combined)) return true;
+  if (/\bq\d+\b|\bqr\d+\b|\bqualification\b/.test(combined)) return true;
+  // BWF drawName often ends in " - Qualification" or "- Q"
+  if (/-\s*q\b/.test(combined)) return true;
+  return false;
+}
+
+function parseExplicitExtranetRoundTier(roundRaw: string): number | null {
+  const lower = roundRaw.toLowerCase().trim();
+  if (!lower) return null;
+  if (/(^|\b)final(s)?(\b|$)/.test(lower) && !/semi|quarter|1\/2|1\/4/.test(lower)) return 0;
+  if (/semi|\bsf\b|1\/2/.test(lower)) return 1;
+  if (/quarter|\bqf\b|1\/4/.test(lower)) return 2;
+  if (/\bround\s*(?:of\s*)?16\b|\br16\b|\blast\s*16\b|\b1\/8\b/.test(lower)) return 3;
+  if (/\bround\s*(?:of\s*)?32\b|\br32\b|\blast\s*32\b|\b1\/16\b/.test(lower)) return 4;
+  if (/\bround\s*(?:of\s*)?64\b|\br64\b|\blast\s*64\b|\b1\/32\b/.test(lower)) return 5;
+  if (/\bround\s*(?:of\s*)?128\b|\br128\b|\blast\s*128\b|\b1\/64\b/.test(lower)) return 6;
+  return null;
+}
+
+function resolveRelativeRoundTier(roundRaw: string, is64Draw: boolean): number {
+  const lower = roundRaw.toLowerCase().trim();
+  if (/fourth\s+round|\bround\s*4\b|\br4\b/.test(lower)) return is64Draw ? 2 : 1;
+  if (/third\s+round|\bround\s*3\b|\br3\b/.test(lower)) return is64Draw ? 3 : 2;
+  if (/second\s+round|\bround\s*2\b|\br2\b/.test(lower)) return is64Draw ? 4 : 3;
+  if (/first\s+round|\bround\s*1\b|\br1\b/.test(lower)) return is64Draw ? 5 : 4;
+  return is64Draw ? 5 : 4;
+}
+
+function extractTeamInfo(team: RawExtranetTeam | null | undefined): {
+  names: string[];
+  country: string;
+} {
+  if (!team) return { names: [], country: '' };
+  const players = Array.isArray(team.players) ? team.players : [];
+  const names = players
+    .map((p) => {
+      const display = normalizeWhitespace(p.nameDisplay);
+      if (display) return display;
+      const combined = normalizeWhitespace(`${p.firstName ?? ''} ${p.lastName ?? ''}`);
+      if (combined) return combined;
+      return normalizeWhitespace(p.nameShort);
+    })
+    .filter((n) => n.length >= 2)
+    .slice(0, 2);
+
+  const country = normalizeWhitespace(
+    team.countryCode || players[0]?.countryCode || players[0]?.countryName || '',
+  );
+  return { names, country };
+}
+
+function formatExtranetScore(
+  match: RawExtranetDayMatch,
+  winnerSide: 1 | 2,
+): { score: string; isWalkover: boolean } {
+  const statusVal = normalizeWhitespace(match.scoreStatusValue).toLowerCase();
+  const isWalkover =
+    statusVal.includes('walkover') ||
+    statusVal.includes('w/o') ||
+    statusVal.includes('retired') ||
+    statusVal.includes('ret') ||
+    match.scoreStatus === 2 ||
+    match.scoreStatus === 3;
+
+  const sets = Array.isArray(match.score) ? match.score : [];
+  const formattedSets = sets
+    .filter((s) => typeof s.home === 'number' && typeof s.away === 'number')
+    .map((s) => (winnerSide === 1 ? `${s.home}-${s.away}` : `${s.away}-${s.home}`));
+
+  if (formattedSets.length > 0) {
+    return {
+      score: isWalkover ? `${formattedSets.join(', ')} (Ret.)` : formattedSets.join(', '),
+      isWalkover,
+    };
+  }
+  return { score: isWalkover ? 'Walkover' : '', isWalkover };
+}
+
+function buildOfficialResultsUrl(
+  tmtLink: string | null | undefined,
+  tmtId: string,
+  slug: string,
+  todayIso: string,
+): string {
+  const cleanLink = normalizeWhitespace(tmtLink);
+  if (cleanLink && cleanLink.includes('bwfbadminton.com/tournament')) {
+    const withProto = /^https?:\/\//i.test(cleanLink) ? cleanLink : `https://${cleanLink}`;
+    try {
+      const parsed = new URL(withProto);
+      let pathname = parsed.pathname.replace(/\/+$/, '');
+      if (/\/overview$/i.test(pathname)) {
+        pathname = pathname.replace(/\/overview$/i, `/results/${todayIso}`);
+      } else if (/\/results\/\d{4}-\d{2}-\d{2}$/i.test(pathname)) {
+        pathname = pathname.replace(/\d{4}-\d{2}-\d{2}$/, todayIso);
+      } else if (/\/results$/i.test(pathname)) {
+        pathname = `${pathname}/${todayIso}`;
+      } else {
+        pathname = `${pathname}/results/${todayIso}`;
+      }
+      return `${parsed.origin}${pathname}`;
+    } catch {
+      // fall through
+    }
+  }
+  const safeSlug = slug || 'tournament';
+  return `https://bwfbadminton.com/tournament/${encodeURIComponent(tmtId)}/${encodeURIComponent(safeSlug)}/results/${todayIso}`;
+}
+
+function normalizePrizeMoney(raw: string | null | undefined): string | null {
+  const cleaned = normalizeWhitespace(raw);
+  if (!cleaned || cleaned === '0' || cleaned === '$0') return null;
+  if (cleaned.startsWith('$') || cleaned.toUpperCase().startsWith('USD')) return cleaned;
+  const num = Number(cleaned.replace(/[^0-9.]/g, ''));
+  if (Number.isFinite(num) && num > 0) {
+    return `$${Math.round(num).toLocaleString('en-US')}`;
+  }
+  return cleaned;
+}
+
+function parseExtranetDisciplineMatches(
+  rawMatches: Array<{ match: RawExtranetDayMatch; dateIso: string }>,
+): Record<ExtranetDisciplineCode, ExtranetMatchRecord[]> {
+  const byDiscRaw: Record<
+    ExtranetDisciplineCode,
+    Array<{
+      match: RawExtranetDayMatch;
+      dateIso: string;
+      roundRaw: string;
+      drawName: string;
+      isQual: boolean;
+      explicitTier: number | null;
+      winnerSide: 1 | 2;
+      winner: { names: string[]; country: string };
+      loser: { names: string[]; country: string };
+      score: string;
+      isWalkover: boolean;
+    }>
+  > = { MS: [], WS: [], MD: [], WD: [], XD: [] };
+
+  const seenIds = new Set<string>();
+
+  for (const { match, dateIso } of rawMatches) {
+    if (match.isTeamMatch) continue;
+    const disc = mapExtranetDiscipline(match);
+    if (!disc) continue;
+
+    // Only count completed matches with a confirmed winner (1 = team1, 2 = team2)
+    const winnerNum = Number(match.winner);
+    if (winnerNum !== 1 && winnerNum !== 2) continue;
+    const winnerSide: 1 | 2 = winnerNum === 1 ? 1 : 2;
+
+    const team1 = extractTeamInfo(match.team1);
+    const team2 = extractTeamInfo(match.team2);
+    if (team1.names.length === 0 || team2.names.length === 0) continue;
+
+    const dedupKey =
+      match.id !== undefined && match.id !== null
+        ? String(match.id)
+        : `${disc}|${dateIso}|${team1.names.join('/')}|${team2.names.join('/')}|${match.roundName ?? ''}`;
+    if (seenIds.has(dedupKey)) continue;
+    seenIds.add(dedupKey);
+
+    const roundRaw = normalizeWhitespace(match.roundName || match.oopRound || 'Main Draw');
+    const drawName = normalizeWhitespace(match.drawName);
+    const isQual = isQualificationRound(roundRaw, drawName);
+    const explicitTier = isQual ? 7 : parseExplicitExtranetRoundTier(roundRaw);
+    const { score, isWalkover } = formatExtranetScore(match, winnerSide);
+
+    byDiscRaw[disc].push({
+      match,
+      dateIso: extractIsoDate(match.matchTime) || dateIso,
+      roundRaw,
+      drawName,
+      isQual,
+      explicitTier,
+      winnerSide,
+      winner: winnerSide === 1 ? team1 : team2,
+      loser: winnerSide === 1 ? team2 : team1,
+      score,
+      isWalkover,
+    });
+  }
+
+  const out: Record<ExtranetDisciplineCode, ExtranetMatchRecord[]> = {
+    MS: [],
+    WS: [],
+    MD: [],
+    WD: [],
+    XD: [],
+  };
+
+  for (const disc of ['MS', 'WS', 'MD', 'WD', 'XD'] as ExtranetDisciplineCode[]) {
+    const items = byDiscRaw[disc];
+    if (items.length === 0) continue;
+
+    // Detect 64-player draws when generic "Round 1/2/3" labels appear:
+    // true if any explicit R64 match exists, any "Third round"/"Round 3" label exists,
+    // or "Round 1"/"First round" has > 16 matches.
+    let round1Count = 0;
+    let hasThirdRound = false;
+    let hasExplicitR64 = false;
+    for (const item of items) {
+      if (item.isQual) continue;
+      if (item.explicitTier === 5 || item.explicitTier === 6) hasExplicitR64 = true;
+      const lower = item.roundRaw.toLowerCase();
+      if (/third\s+round|\bround\s*3\b|\br3\b/.test(lower)) hasThirdRound = true;
+      if (/first\s+round|\bround\s*1\b|\br1\b/.test(lower)) round1Count += 1;
+    }
+    const is64Draw = hasExplicitR64 || hasThirdRound || round1Count > 16;
+
+    out[disc] = items.map((item) => ({
+      roundRaw: item.roundRaw,
+      roundTier:
+        item.explicitTier !== null
+          ? item.explicitTier
+          : resolveRelativeRoundTier(item.roundRaw, is64Draw),
+      matchDate: item.dateIso,
+      winnerNames: item.winner.names,
+      loserNames: item.loser.names,
+      winnerCountry: item.winner.country,
+      loserCountry: item.loser.country,
+      score: item.score,
+      isWalkover: item.isWalkover,
+    }));
+  }
+
+  return out;
+}
+
+/**
+ * Fetches all ongoing current-week graded BWF tournaments and their completed matches
+ * directly from `https://extranet-lv.bwfbadminton.com` (using the browser / WebView stack).
+ */
+export async function fetchExtranetCurrentWeekDataset(
+  signal?: AbortSignal,
+): Promise<ExtranetSyncPayload | null> {
+  const window = getExtranetTournamentWeekWindow();
+  const tomorrowIso = addDaysIso(window.todayIso, 1);
+
+  // 1. Fetch yearly calendar from BWF Extranet
+  const calRes = await bwfExtranetFetch(
+    `${BWF_EXTRANET_BASE}/api/vue-grouped-year-tournaments?year=${encodeURIComponent(String(window.year))}`,
+    { signal },
+  );
+  if (!calRes.ok) {
+    return null;
+  }
+  const calJson = (await calRes.json()) as RawExtranetGroupedYearResponse;
+  const groups = Array.isArray(calJson?.results) ? calJson.results : [];
+
+  interface CalendarCandidate {
+    id: string;
+    name: string;
+    startDate: string;
+    endDate: string;
+    location: string;
+    country: string;
+    category: string;
+    url: string | null;
+  }
+
+  const candidates: CalendarCandidate[] = [];
+  const seenIds = new Set<string>();
+
+  for (const group of groups) {
+    const items = Array.isArray(group?.tournaments) ? group.tournaments : [];
+    for (const item of items) {
+      const id = item?.id !== undefined && item?.id !== null ? String(item.id).trim() : '';
+      const name = normalizeWhitespace(item?.name);
+      if (!id || !name || seenIds.has(id)) continue;
+
+      const startDate = extractIsoDate(item?.start_date);
+      const endDate = extractIsoDate(item?.end_date) || startDate;
+      if (!startDate) continue;
+
+      if (!datesOverlap(startDate, endDate, window.weekStart, window.weekEnd)) continue;
+
+      const category = normalizeWhitespace(item?.category);
+      if (isExcludedNonWorldRankingEvent(name, category)) continue;
+
+      seenIds.add(id);
+      candidates.push({
+        id,
+        name,
+        startDate,
+        endDate,
+        location: normalizeWhitespace(item?.location),
+        country: normalizeWhitespace(item?.country),
+        category,
+        url: typeof item?.url === 'string' && item.url.trim() ? item.url.trim() : null,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return {
+      weekStart: window.weekStart,
+      weekEnd: window.weekEnd,
+      todayIso: window.todayIso,
+      fetchedAt: new Date().toISOString(),
+      tournaments: [],
+    };
+  }
+
+  // 2. For each current-week tournament, fetch detail (for tournamentCode) and all played match days
+  const tournaments: ExtranetTournamentPayload[] = [];
+
+  for (let i = 0; i < candidates.length; i += 2) {
+    const batch = candidates.slice(i, i + 2);
+    const resolvedBatch = await Promise.all(
+      batch.map(async (cand): Promise<ExtranetTournamentPayload | null> => {
+        try {
+          const detailRes = await bwfExtranetFetch(
+            `${BWF_EXTRANET_BASE}/api/match-center/vue-tournament-detail?tmtId=${encodeURIComponent(cand.id)}`,
+            { signal },
+          );
+          if (!detailRes.ok) return null;
+          const detailJson = (await detailRes.json()) as {
+            results?: RawExtranetTournamentDetail;
+          };
+          const detail = detailJson?.results;
+          const code = normalizeWhitespace(detail?.code);
+          if (!code) return null;
+
+          const startDate = extractIsoDate(detail?.start_date) || cand.startDate;
+          const endDate = extractIsoDate(detail?.end_date) || cand.endDate;
+          // Query from startDate through min(endDate, tomorrowIso) to cover Asia/Oceania ahead of UTC
+          const maxFetchDate = endDate < tomorrowIso ? endDate : tomorrowIso;
+          const daysToFetch = getIsoDateRange(startDate, maxFetchDate);
+
+          const rawMatches: Array<{ match: RawExtranetDayMatch; dateIso: string }> = [];
+          await Promise.all(
+            daysToFetch.map(async (dateIso) => {
+              try {
+                const params = new URLSearchParams({
+                  tournamentCode: code,
+                  date: dateIso,
+                  order: '2',
+                  court: '0',
+                });
+                const dayRes = await bwfExtranetFetch(
+                  `${BWF_EXTRANET_BASE}/api/tournaments/day-matches?${params.toString()}`,
+                  { signal },
+                );
+                if (!dayRes.ok) return;
+                const dayJson = (await dayRes.json()) as unknown;
+                const list = Array.isArray(dayJson)
+                  ? (dayJson as RawExtranetDayMatch[])
+                  : Array.isArray((dayJson as { results?: unknown })?.results)
+                    ? ((dayJson as { results: RawExtranetDayMatch[] }).results)
+                    : [];
+                for (const m of list) {
+                  rawMatches.push({ match: m, dateIso });
+                }
+              } catch {
+                // Individual day failure is non-fatal
+              }
+            }),
+          );
+
+          const slug = normalizeWhitespace(detail?.slug) || cand.id;
+          const category =
+            normalizeWhitespace(detail?.categoryModel?.name) || cand.category || '';
+          const host = cand.location || cand.country || 'International';
+          const venue = normalizeWhitespace(detail?.venue_name);
+          const prizeMoney = normalizePrizeMoney(detail?.prize_money);
+          const bwfResultsUrl = buildOfficialResultsUrl(
+            detail?.tmtLink ?? cand.url,
+            cand.id,
+            slug,
+            window.todayIso,
+          );
+
+          return {
+            tmtId: cand.id,
+            code,
+            name: normalizeWhitespace(detail?.name) || cand.name,
+            slug,
+            category,
+            host,
+            venue,
+            prizeMoney,
+            startDate,
+            endDate,
+            bwfResultsUrl,
+            matchesByDiscipline: parseExtranetDisciplineMatches(rawMatches),
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    for (const item of resolvedBatch) {
+      if (item) tournaments.push(item);
+    }
+  }
+
+  return {
+    weekStart: window.weekStart,
+    weekEnd: window.weekEnd,
+    todayIso: window.todayIso,
+    fetchedAt: new Date().toISOString(),
+    tournaments,
+  };
+}
+
+// ============================================================================
+// DIRECT BWF EXTRANET WORLD RANKINGS (`/api/vue-rankingtable`)
+// ============================================================================
+
+export const EXTRANET_RANKING_CATEGORIES: Record<
+  ExtranetDisciplineCode,
+  { catId: number; doubles: boolean }
+> = {
+  MS: { catId: 6, doubles: false },
+  WS: { catId: 7, doubles: false },
+  MD: { catId: 8, doubles: true },
+  WD: { catId: 9, doubles: true },
+  XD: { catId: 10, doubles: true },
+};
+
+export interface ExtranetRankingEntry {
+  rank: number;
+  previousRank: number | null;
+  rankChange: number;
+  name: string;
+  countryCode: string;
+  countryName: string;
+  points: number;
+  tournamentsCount?: number;
+  playerId?: string;
+}
+
+export interface ExtranetRankingsPageResult {
+  discipline: ExtranetDisciplineCode;
+  page: number;
+  pageKey: number;
+  totalCount: number;
+  lastPage: number;
+  weekLabel: string | null;
+  asOfDate: string | null;
+  entries: ExtranetRankingEntry[];
+}
+
+export interface ExtranetRankingsSyncPayload {
+  discipline: ExtranetDisciplineCode;
+  totalCount: number;
+  weekLabel: string | null;
+  asOfDate: string | null;
+  fetchedAt: string;
+  mode?: 'replace' | 'merge';
+  entries: ExtranetRankingEntry[];
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as UnknownRecord)
+    : null;
+}
+
+function parseLooseInt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(value);
+  }
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/[,\s#]/g, '').trim();
+    if (!cleaned) return null;
+    if (/^[+-]?\d+(\.\d+)?$/.test(cleaned)) {
+      const parsed = Number(cleaned);
+      return Number.isFinite(parsed) ? Math.round(parsed) : null;
+    }
+  }
+  return null;
+}
+
+function stripHtmlTags(value: string): string {
+  return value.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+}
+
+function cleanText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return normalizeWhitespace(stripHtmlTags(value));
+}
+
+function extractPlayerObjectName(obj: UnknownRecord | null): string {
+  if (!obj) return '';
+  const directFields = [
+    obj.name_display,
+    obj.nameDisplay,
+    obj.name_display_bold,
+    obj.nameDisplayBold,
+    obj.name_locked,
+    obj.full_name,
+    obj.fullName,
+    obj.player_name,
+    obj.playerName,
+    obj.name,
+  ];
+  for (const field of directFields) {
+    const cleaned = cleanText(field);
+    if (cleaned) return cleaned;
+  }
+  const first = cleanText(
+    obj.first_name ?? obj.firstName ?? obj.given_name ?? obj.firstname ?? obj.name1,
+  );
+  const last = cleanText(
+    obj.last_name ?? obj.lastName ?? obj.family_name ?? obj.lastname ?? obj.name2,
+  );
+  if (first || last) {
+    return normalizeWhitespace(`${first} ${last}`);
+  }
+  return cleanText(
+    obj.name_short1 ?? obj.name_short2 ?? obj.name_short ?? obj.nameShort ?? obj.nameShort2,
+  );
+}
+
+function extractCountryCodeFromFlagUrl(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const pathMatch = value.match(/\/([A-Za-z]{3})\.(?:png|svg|jpg|jpeg|webp)(?:[?#]|$)/i);
+  if (pathMatch) return pathMatch[1].toUpperCase();
+  const flagMatch = value.match(/flag[_-]([A-Za-z]{3})\b/i);
+  return flagMatch ? flagMatch[1].toUpperCase() : '';
+}
+
+function extractCountryInfoFromObj(obj: UnknownRecord | null): { code: string; name: string } {
+  if (!obj) return { code: '', name: '' };
+
+  const nestedCountry =
+    asRecord(obj.country_model) ??
+    asRecord(obj.countryModel) ??
+    asRecord(obj.country) ??
+    asRecord(obj.nation);
+
+  const codeCandidates = [
+    obj.country_code,
+    obj.countryCode,
+    obj.player1_country_code,
+    obj.player1_country,
+    obj.noc,
+    obj.country_iso,
+    nestedCountry?.code,
+    nestedCountry?.iso3,
+    nestedCountry?.noc,
+    nestedCountry?.country_code,
+    nestedCountry?.countryCode,
+    typeof obj.country === 'string' && /^[A-Za-z]{3}$/.test(obj.country.trim())
+      ? obj.country.trim()
+      : '',
+  ];
+
+  let code = '';
+  for (const cand of codeCandidates) {
+    if (typeof cand === 'string' && /^[A-Za-z]{2,3}$/.test(cand.trim())) {
+      code = cand.trim().toUpperCase();
+      break;
+    }
+  }
+
+  if (!code) {
+    const flagCandidates = [
+      obj.flag_url,
+      obj.flagUrl,
+      obj.flag,
+      obj.country_flag,
+      obj.countryFlagUrl,
+      nestedCountry?.flag_url,
+      nestedCountry?.flagUrl,
+      nestedCountry?.flag,
+    ];
+    for (const cand of flagCandidates) {
+      const fromUrl = extractCountryCodeFromFlagUrl(cand);
+      if (fromUrl) {
+        code = fromUrl;
+        break;
+      }
+    }
+  }
+
+  const nameCandidates = [
+    obj.country_name,
+    obj.countryName,
+    nestedCountry?.name,
+    nestedCountry?.country_name,
+    typeof obj.country === 'string' && obj.country.trim().length > 3 ? obj.country.trim() : '',
+  ];
+  let name = '';
+  for (const cand of nameCandidates) {
+    const cleaned = cleanText(cand);
+    if (cleaned) {
+      name = cleaned;
+      break;
+    }
+  }
+
+  return { code, name };
+}
+
+function parseExtranetRankingRow(
+  rawRow: unknown,
+  isDoubles: boolean,
+): ExtranetRankingEntry | null {
+  const row = asRecord(rawRow);
+  if (!row) return null;
+
+  const rank =
+    parseLooseInt(row.rank) ??
+    parseLooseInt(row.ranking) ??
+    parseLooseInt(row.position) ??
+    parseLooseInt(row.pos) ??
+    parseLooseInt(row.current_rank) ??
+    parseLooseInt(row.currentRank) ??
+    parseLooseInt(row.rank_position) ??
+    parseLooseInt(row.rank_no) ??
+    parseLooseInt(row.order);
+
+  if (rank === null || rank <= 0) return null;
+
+  const points =
+    parseLooseInt(row.points) ??
+    parseLooseInt(row.total_points) ??
+    parseLooseInt(row.totalPoints) ??
+    parseLooseInt(row.rank_points) ??
+    parseLooseInt(row.ranking_points) ??
+    parseLooseInt(row.score) ??
+    parseLooseInt(row.total) ??
+    parseLooseInt(row.pts) ??
+    0;
+
+  if (points < 0) return null;
+
+  const p1 =
+    asRecord(row.player1_model) ??
+    asRecord(row.player1Model) ??
+    asRecord(row.player1) ??
+    asRecord(row.player_1) ??
+    asRecord(row.player_model) ??
+    asRecord(row.playerModel) ??
+    asRecord(row.player) ??
+    asRecord(row.p1);
+
+  const p2 =
+    asRecord(row.player2_model) ??
+    asRecord(row.player2Model) ??
+    asRecord(row.player2) ??
+    asRecord(row.player_2) ??
+    asRecord(row.p2);
+
+  const playersArray = Array.isArray(row.players)
+    ? row.players.map(asRecord).filter((p): p is UnknownRecord => p !== null)
+    : Array.isArray(asRecord(row.team)?.players)
+      ? (asRecord(row.team)!.players as unknown[])
+          .map(asRecord)
+          .filter((p): p is UnknownRecord => p !== null)
+      : Array.isArray(asRecord(row.team_model)?.players)
+        ? (asRecord(row.team_model)!.players as unknown[])
+            .map(asRecord)
+            .filter((p): p is UnknownRecord => p !== null)
+        : [];
+
+  const names: string[] = [];
+  const p1Name =
+    extractPlayerObjectName(p1) ||
+    cleanText(
+      row.player1_name_display ??
+        row.player1NameDisplay ??
+        row.player1_name ??
+        row.player1Name ??
+        row.p1_name ??
+        (typeof row.player1 === 'string' ? row.player1 : '') ??
+        (typeof row.player === 'string' ? row.player : ''),
+    ) ||
+    normalizeWhitespace(
+      `${cleanText(row.player1_firstname ?? row.player1_name1)} ${cleanText(row.player1_lastname ?? row.player1_name2)}`,
+    );
+
+  const p2Name =
+    extractPlayerObjectName(p2) ||
+    cleanText(
+      row.player2_name_display ??
+        row.player2NameDisplay ??
+        row.player2_name ??
+        row.player2Name ??
+        row.p2_name ??
+        (typeof row.player2 === 'string' ? row.player2 : ''),
+    ) ||
+    normalizeWhitespace(
+      `${cleanText(row.player2_firstname ?? row.player2_name1)} ${cleanText(row.player2_lastname ?? row.player2_name2)}`,
+    );
+
+  if (p1Name) names.push(p1Name);
+  if (p2Name && p2Name.toLowerCase() !== p1Name.toLowerCase()) names.push(p2Name);
+
+  if (names.length === 0 && playersArray.length > 0) {
+    for (const p of playersArray.slice(0, isDoubles ? 2 : 1)) {
+      const n = extractPlayerObjectName(p);
+      if (n && !names.some((existing) => existing.toLowerCase() === n.toLowerCase())) {
+        names.push(n);
+      }
+    }
+  }
+
+  if (names.length === 0) {
+    const directRowName =
+      extractPlayerObjectName(row) ||
+      cleanText(row.team_name ?? row.teamName ?? row.pair_name ?? row.match_name);
+    if (directRowName) {
+      names.push(directRowName);
+    }
+  }
+
+  const name = names.join(' / ');
+  if (!name) return null;
+
+  const rowCountry = extractCountryInfoFromObj(row);
+  const p1Country = extractCountryInfoFromObj(p1 ?? playersArray[0] ?? null);
+  const p2Country = extractCountryInfoFromObj(p2 ?? playersArray[1] ?? null);
+
+  const countryCode = rowCountry.code || p1Country.code || p2Country.code || 'INT';
+  const countryName = rowCountry.name || p1Country.name || p2Country.name || countryCode;
+
+  const previousRankRaw =
+    parseLooseInt(row.previous_rank) ??
+    parseLooseInt(row.previousRank) ??
+    parseLooseInt(row.last_rank) ??
+    parseLooseInt(row.prev_rank) ??
+    parseLooseInt(row.old_rank);
+  const previousRank = previousRankRaw !== null && previousRankRaw > 0 ? previousRankRaw : null;
+
+  let rankChange = 0;
+  if (previousRank !== null) {
+    rankChange = previousRank - rank;
+  } else {
+    const rawChange =
+      parseLooseInt(row.rank_change) ??
+      parseLooseInt(row.rankChange) ??
+      parseLooseInt(row.change) ??
+      parseLooseInt(row.ranking_change) ??
+      parseLooseInt(row.rank_diff) ??
+      parseLooseInt(row.diff);
+    if (rawChange !== null) {
+      const dirField = String(
+        row.rank_change_status ??
+          row.rankChangeStatus ??
+          row.rank_change_direction ??
+          row.change_status ??
+          row.status ??
+          row.arrow ??
+          row.direction ??
+          row.move ??
+          '',
+      )
+        .toLowerCase()
+        .trim();
+      if (
+        rawChange > 0 &&
+        (dirField === 'down' ||
+          dirField === 'fall' ||
+          dirField === 'decrease' ||
+          dirField === 'negative' ||
+          dirField === 'red' ||
+          dirField === '-1' ||
+          dirField === '2')
+      ) {
+        rankChange = -rawChange;
+      } else {
+        rankChange = rawChange;
+      }
+    }
+  }
+
+  const tournamentsRaw =
+    parseLooseInt(row.tournaments) ??
+    parseLooseInt(row.tournaments_count) ??
+    parseLooseInt(row.tournamentsCount) ??
+    parseLooseInt(row.tournament_count) ??
+    parseLooseInt(row.tournaments_played) ??
+    parseLooseInt(row.played) ??
+    parseLooseInt(row.events);
+
+  const playerIdRaw = p1?.id ?? row.player1_id ?? row.player_id ?? row.id;
+  const playerId =
+    playerIdRaw !== undefined && playerIdRaw !== null && String(playerIdRaw).trim()
+      ? String(playerIdRaw).trim()
+      : undefined;
+
+  return {
+    rank,
+    previousRank,
+    rankChange,
+    name,
+    countryCode,
+    countryName,
+    points,
+    tournamentsCount: tournamentsRaw !== null && tournamentsRaw >= 0 ? tournamentsRaw : undefined,
+    playerId,
+  };
+}
+
+function toRowCandidateArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  const rec = asRecord(value);
+  if (!rec) return [];
+  const vals = Object.values(rec);
+  if (vals.length === 0) return [];
+  // PHP/Laravel collections often serialize as {"0": {...}, "1": {...}}
+  const objectVals = vals.filter((v) => asRecord(v) !== null);
+  return objectVals.length >= Math.max(1, Math.floor(vals.length * 0.7)) ? objectVals : [];
+}
+
+function findDeepRankingRows(
+  node: unknown,
+  isDoubles: boolean,
+  depth = 0,
+): { rows: ExtranetRankingEntry[]; container: UnknownRecord | null } {
+  if (depth > 4 || !node || typeof node !== 'object') {
+    return { rows: [], container: null };
+  }
+
+  const directCandidates = toRowCandidateArray(node);
+  if (directCandidates.length > 0) {
+    const parsed: ExtranetRankingEntry[] = [];
+    for (const item of directCandidates) {
+      const row = parseExtranetRankingRow(item, isDoubles);
+      if (row) parsed.push(row);
+    }
+    if (parsed.length > 0) {
+      return { rows: parsed, container: null };
+    }
+  }
+
+  const rec = asRecord(node);
+  if (!rec) return { rows: [], container: null };
+
+  let best: { rows: ExtranetRankingEntry[]; container: UnknownRecord | null } = {
+    rows: [],
+    container: null,
+  };
+
+  for (const val of Object.values(rec)) {
+    if (!val || typeof val !== 'object') continue;
+    const child = findDeepRankingRows(val, isDoubles, depth + 1);
+    if (child.rows.length > best.rows.length) {
+      best = { rows: child.rows, container: child.container ?? rec };
+    }
+  }
+  return best;
+}
+
+export function parseExtranetRankingTableResponse(
+  json: unknown,
+  discipline: ExtranetDisciplineCode,
+  page: number,
+  pageKey: number,
+): ExtranetRankingsPageResult {
+  const root = asRecord(json);
+  const resultsObj = asRecord(root?.results);
+  const dataObj = asRecord(root?.data);
+  const isDoubles = EXTRANET_RANKING_CATEGORIES[discipline].doubles;
+
+  const candidateContainers: Array<{ value: unknown; metaObj: UnknownRecord | null }> = [
+    { value: resultsObj?.data, metaObj: resultsObj },
+    { value: asRecord(resultsObj?.ranking)?.data, metaObj: asRecord(resultsObj?.ranking) },
+    { value: asRecord(resultsObj?.rankings)?.data, metaObj: asRecord(resultsObj?.rankings) },
+    { value: asRecord(resultsObj?.table)?.data, metaObj: asRecord(resultsObj?.table) },
+    { value: resultsObj?.rankings, metaObj: resultsObj },
+    { value: resultsObj?.ranking, metaObj: resultsObj },
+    { value: resultsObj?.items, metaObj: resultsObj },
+    { value: resultsObj?.rows, metaObj: resultsObj },
+    { value: resultsObj?.players, metaObj: resultsObj },
+    { value: root?.results, metaObj: root },
+    { value: dataObj?.data, metaObj: dataObj },
+    { value: root?.data, metaObj: root },
+    { value: root?.rankings, metaObj: root },
+    { value: root?.ranking, metaObj: root },
+    { value: root?.records, metaObj: root },
+    { value: json, metaObj: root },
+  ];
+
+  let entries: ExtranetRankingEntry[] = [];
+  let metaObj: UnknownRecord | null = resultsObj ?? dataObj ?? root;
+
+  for (const cand of candidateContainers) {
+    const rawRows = toRowCandidateArray(cand.value);
+    if (rawRows.length === 0) continue;
+    const parsed: ExtranetRankingEntry[] = [];
+    for (const rawRow of rawRows) {
+      const row = parseExtranetRankingRow(rawRow, isDoubles);
+      if (row) parsed.push(row);
+    }
+    if (parsed.length > 0) {
+      entries = parsed;
+      metaObj = cand.metaObj ?? metaObj;
+      break;
+    }
+  }
+
+  // Deep structural fallback if BWF nests rows under an unexpected key
+  if (entries.length === 0) {
+    const deep = findDeepRankingRows(json, isDoubles);
+    if (deep.rows.length > 0) {
+      entries = deep.rows;
+      metaObj = deep.container ?? metaObj;
+    }
+  }
+
+  const perPage =
+    parseLooseInt(metaObj?.per_page) ??
+    parseLooseInt(metaObj?.perPage) ??
+    parseLooseInt(resultsObj?.per_page) ??
+    parseLooseInt(resultsObj?.perPage) ??
+    parseLooseInt(root?.per_page) ??
+    parseLooseInt(root?.perPage) ??
+    (entries.length > 0 ? entries.length : pageKey);
+
+  const explicitTotal =
+    parseLooseInt(metaObj?.total) ??
+    parseLooseInt(metaObj?.total_records) ??
+    parseLooseInt(metaObj?.recordsTotal) ??
+    parseLooseInt(resultsObj?.total) ??
+    parseLooseInt(resultsObj?.total_records) ??
+    parseLooseInt(resultsObj?.recordsTotal) ??
+    parseLooseInt(root?.total) ??
+    parseLooseInt(root?.recordsTotal) ??
+    parseLooseInt(root?.recordsFiltered);
+
+  const explicitLastPage =
+    parseLooseInt(metaObj?.last_page) ??
+    parseLooseInt(metaObj?.lastPage) ??
+    parseLooseInt(resultsObj?.last_page) ??
+    parseLooseInt(resultsObj?.lastPage) ??
+    parseLooseInt(root?.last_page) ??
+    parseLooseInt(root?.lastPage);
+
+  const computedTotal =
+    explicitTotal ??
+    (explicitLastPage !== null ? explicitLastPage * Math.max(perPage, 1) : entries.length);
+
+  // If API did not provide last_page or total, allow pagination to probe ahead when a full page arrived
+  const inferredLastPage =
+    explicitLastPage ??
+    (explicitTotal !== null
+      ? Math.max(1, Math.ceil(explicitTotal / Math.max(perPage, 1)))
+      : entries.length >= Math.min(pageKey, 10)
+        ? page + 50
+        : page);
+
+  const pubObj =
+    asRecord(root?.publication) ??
+    asRecord(resultsObj?.publication) ??
+    asRecord(metaObj?.publication) ??
+    asRecord(root?.ranking_publication);
+  const rawDate =
+    (typeof pubObj?.date === 'string' && pubObj.date) ||
+    (typeof root?.publication_date === 'string' && root.publication_date) ||
+    (typeof resultsObj?.publication_date === 'string' && resultsObj.publication_date) ||
+    '';
+  const asOfDate = extractIsoDate(rawDate) || null;
+  const weekLabel =
+    (typeof pubObj?.name === 'string' && pubObj.name.trim()) ||
+    (typeof root?.week === 'string' && root.week.trim()) ||
+    (asOfDate ? `BWF World Rankings · ${asOfDate}` : null);
+
+  return {
+    discipline,
+    page,
+    pageKey: Math.max(perPage, 1),
+    totalCount: Math.max(computedTotal, entries.length),
+    lastPage: Math.max(inferredLastPage, 1),
+    weekLabel,
+    asOfDate,
+    entries,
+  };
+}
+
+/**
+ * Fetches a single page from the official BWF Extranet rankings table endpoint:
+ * `GET https://extranet-lv.bwfbadminton.com/api/vue-rankingtable?rankId=2&catId=...&publicationId=0&doubles=...&searchKey=...&pageKey=...&page=...&drawCount=...`
+ */
+export async function fetchExtranetRankingsPage(
+  discipline: ExtranetDisciplineCode,
+  options: {
+    page?: number;
+    pageKey?: number;
+    searchKey?: string;
+    drawCount?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ExtranetRankingsPageResult | null> {
+  const cat = EXTRANET_RANKING_CATEGORIES[discipline];
+  if (!cat) return null;
+
+  const page = Math.max(1, Math.floor(options.page ?? 1));
+  const pageKey = Math.max(10, Math.min(200, Math.floor(options.pageKey ?? 100)));
+  const searchKey = (options.searchKey ?? '').trim();
+  const drawCount = Math.max(1, Math.floor(options.drawCount ?? page));
+
+  const params = new URLSearchParams({
+    rankId: '2',
+    catId: String(cat.catId),
+    publicationId: '0',
+    doubles: cat.doubles ? 'true' : 'false',
+    searchKey,
+    pageKey: String(pageKey),
+    page: String(page),
+    drawCount: String(drawCount),
+  });
+
+  const res = await bwfExtranetFetch(
+    `${BWF_EXTRANET_BASE}/api/vue-rankingtable?${params.toString()}`,
+    { signal: options.signal },
+  );
+  if (!res.ok) return null;
+
+  const json = (await res.json()) as unknown;
+  return parseExtranetRankingTableResponse(json, discipline, page, pageKey);
+}
+
+/**
+ * Fetches multiple pages of official BWF World Rankings directly from BWF Extranet
+ * (defaulting to Top 500 per discipline, adapting automatically to the API's supported `pageKey`).
+ */
+export async function fetchExtranetRankingsForDiscipline(
+  discipline: ExtranetDisciplineCode,
+  options: {
+    targetCount?: number;
+    startPage?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ExtranetRankingsSyncPayload | null> {
+  const targetCount = Math.max(50, Math.min(1000, Math.floor(options.targetCount ?? 500)));
+  const startPage = Math.max(1, Math.floor(options.startPage ?? 1));
+
+  // Try largest BWF pageKey first (100 -> 50 -> 25 -> 10) for minimal round-trips
+  let firstPage: ExtranetRankingsPageResult | null = null;
+  let activePageKey = 100;
+  for (const candidateKey of [100, 50, 25, 10]) {
+    try {
+      const attempt = await fetchExtranetRankingsPage(discipline, {
+        page: startPage,
+        pageKey: candidateKey,
+        drawCount: 1,
+        signal: options.signal,
+      });
+      if (attempt && attempt.entries.length > 0) {
+        firstPage = attempt;
+        activePageKey = candidateKey;
+        break;
+      }
+    } catch {
+      if (options.signal?.aborted) return null;
+    }
+  }
+
+  if (!firstPage || firstPage.entries.length === 0) {
+    return null;
+  }
+
+  const effectivePerPage = Math.max(firstPage.entries.length, 1);
+  const desiredPages = Math.ceil(targetCount / effectivePerPage);
+  const maxPagesCap = effectivePerPage >= 50 ? 10 : effectivePerPage >= 25 ? 20 : 30;
+  const lastTargetPage = Math.min(
+    firstPage.lastPage,
+    startPage + Math.min(desiredPages, maxPagesCap) - 1,
+  );
+
+  const byKey = new Map<string, ExtranetRankingEntry>();
+  const addEntry = (e: ExtranetRankingEntry) => {
+    const key = `${e.rank}:${e.name.toLowerCase()}`;
+    if (!byKey.has(key)) byKey.set(key, e);
+  };
+  for (const e of firstPage.entries) addEntry(e);
+
+  const remainingPages: number[] = [];
+  for (let p = startPage + 1; p <= lastTargetPage; p++) {
+    remainingPages.push(p);
+  }
+
+  // Fetch remaining pages in small batches of 3 to stay fast and polite
+  for (let i = 0; i < remainingPages.length; i += 3) {
+    if (options.signal?.aborted) break;
+    const batch = remainingPages.slice(i, i + 3);
+    const results = await Promise.all(
+      batch.map((p) =>
+        fetchExtranetRankingsPage(discipline, {
+          page: p,
+          pageKey: activePageKey,
+          drawCount: p,
+          signal: options.signal,
+        }).catch(() => null),
+      ),
+    );
+    let addedAny = false;
+    let reachedShortPage = false;
+    for (const pageRes of results) {
+      if (!pageRes || pageRes.entries.length === 0) {
+        reachedShortPage = true;
+        continue;
+      }
+      if (pageRes.entries.length < effectivePerPage) {
+        reachedShortPage = true;
+      }
+      for (const e of pageRes.entries) {
+        addEntry(e);
+        addedAny = true;
+      }
+    }
+    if (!addedAny || reachedShortPage) break;
+  }
+
+  const entries = Array.from(byKey.values()).sort((a, b) => a.rank - b.rank);
+  return {
+    discipline,
+    totalCount: Math.max(firstPage.totalCount, entries.length),
+    weekLabel: firstPage.weekLabel,
+    asOfDate: firstPage.asOfDate,
+    fetchedAt: new Date().toISOString(),
+    mode: startPage === 1 ? 'replace' : 'merge',
+    entries,
+  };
+}
+

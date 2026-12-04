@@ -21,7 +21,16 @@ import type {
   WatchlistItem,
   WorkspaceView,
 } from './types/rankings';
-import { apiFetch } from './utils/apiFetch';
+import {
+  fetchExtranetCurrentWeekDataset,
+  fetchExtranetRankingsForDiscipline,
+  fetchExtranetRankingsPage,
+} from '../bwfExtranet';
+import {
+  apiFetch,
+  isCapacitorNativeContext,
+  isChromeExtensionContext,
+} from './utils/apiFetch';
 import { useMobileLayout } from './utils/platform';
 
 const WATCHLIST_STORAGE_KEY = 'shuttlerank_bwf_watchlist_v1';
@@ -106,6 +115,85 @@ export default function App() {
     }
   }, [pageSize]);
 
+  const [extranetSyncVersion, setExtranetSyncVersion] = useState(0);
+  const extranetSyncInFlightRef = useRef<Promise<boolean> | null>(null);
+  const extranetRankingsSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
+  const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
+  const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
+
+  const syncClientExtranet = useCallback(async (): Promise<boolean> => {
+    // Native Android & Chrome Extension run bwfLiveEngine directly inside Chromium/WebView,
+    // so they already query BWF Extranet directly without needing a browser->server POST hop.
+    if (isCapacitorNativeContext() || isChromeExtensionContext()) {
+      return false;
+    }
+    if (extranetSyncInFlightRef.current) {
+      return extranetSyncInFlightRef.current;
+    }
+    const task = (async () => {
+      try {
+        const payload = await fetchExtranetCurrentWeekDataset();
+        if (!payload || payload.tournaments.length === 0) return false;
+        const res = await apiFetch('/api/tournaments/extranet-sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      extranetSyncInFlightRef.current = null;
+    });
+    extranetSyncInFlightRef.current = task;
+    return task;
+  }, []);
+
+  const syncClientExtranetRankings = useCallback(
+    async (
+      discipline: DisciplineCode,
+      options: { force?: boolean } = {},
+    ): Promise<boolean> => {
+      if (isCapacitorNativeContext() || isChromeExtensionContext()) {
+        return false;
+      }
+      const lastSyncedAt = syncedRankingDisciplinesRef.current.get(discipline) ?? 0;
+      if (!options.force && Date.now() - lastSyncedAt < 10 * 60 * 1000) {
+        return false;
+      }
+      const existingInFlight = extranetRankingsSyncInFlightRef.current.get(discipline);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+      const task = (async () => {
+        try {
+          const payload = await fetchExtranetRankingsForDiscipline(discipline, {
+            targetCount: 500,
+          });
+          if (!payload || payload.entries.length === 0) return false;
+          const res = await apiFetch('/api/rankings/extranet-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            syncedRankingDisciplinesRef.current.set(discipline, Date.now());
+            return true;
+          }
+          return false;
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        extranetRankingsSyncInFlightRef.current.delete(discipline);
+      });
+      extranetRankingsSyncInFlightRef.current.set(discipline, task);
+      return task;
+    },
+    [],
+  );
+
   const fetchCurrentWeekTournaments = useCallback(async (forceRefresh = false) => {
     setWeekLoading(true);
     try {
@@ -124,8 +212,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     fetchCurrentWeekTournaments(false);
-  }, [fetchCurrentWeekTournaments]);
+    // Pull live official BWF Extranet results directly from the browser (reflected CORS Origin)
+    // and push them into the live engine, then refresh the week strip & live rankings table.
+    void syncClientExtranet().then((synced) => {
+      if (synced && !cancelled) {
+        fetchCurrentWeekTournaments(false);
+        setExtranetSyncVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchCurrentWeekTournaments, syncClientExtranet]);
+
+  // Sync full official BWF Extranet world rankings (Top 500+) whenever the user selects a discipline
+  useEffect(() => {
+    let cancelled = false;
+    void syncClientExtranetRankings(activeDiscipline).then((synced) => {
+      if (synced && !cancelled) {
+        setExtranetSyncVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDiscipline, syncClientExtranetRankings]);
 
   const fetchRankings = useCallback(
     async (
@@ -168,14 +281,68 @@ export default function App() {
         const response = await apiFetch(`/api/rankings?${params.toString()}`, {
           signal: controller.signal,
         });
-        const payload = await response.json();
-
-        if (!response.ok) {
-          throw new Error(payload.error || 'Failed to load live BWF rankings.');
+        const rawText = await response.text();
+        let payload: Record<string, unknown> | null = null;
+        try {
+          payload = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+        } catch {
+          payload = null;
         }
 
-        const typedPayload = payload as RankingsResponse;
+        if (!response.ok || !payload) {
+          const msg =
+            typeof payload?.error === 'string' && payload.error.trim()
+              ? payload.error
+              : `Rankings service returned HTTP ${response.status}. Please retry in a moment.`;
+          throw new Error(msg);
+        }
+
+        const typedPayload = payload as unknown as RankingsResponse;
         setCurrentData(typedPayload);
+
+        // If a player search returned 0 local matches (e.g. ranked beyond Top 500), query BWF Extranet
+        // directly using searchKey and merge those official entries into the server cache.
+        if (
+          paramsObj.search.length >= 3 &&
+          paramsObj.mode !== 'race' &&
+          typedPayload.entries.length === 0 &&
+          !isCapacitorNativeContext() &&
+          !isChromeExtensionContext()
+        ) {
+          const searchCacheKey = `${paramsObj.discipline}:${paramsObj.search.toLowerCase()}`;
+          if (!searchedExtranetKeysRef.current.has(searchCacheKey)) {
+            searchedExtranetKeysRef.current.add(searchCacheKey);
+            void fetchExtranetRankingsPage(paramsObj.discipline, {
+              page: 1,
+              pageKey: 50,
+              searchKey: paramsObj.search,
+              signal: controller.signal,
+            })
+              .then(async (pageRes) => {
+                if (!pageRes || pageRes.entries.length === 0 || controller.signal.aborted) return;
+                const syncRes = await apiFetch('/api/rankings/extranet-sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    discipline: paramsObj.discipline,
+                    totalCount: pageRes.totalCount,
+                    weekLabel: pageRes.weekLabel,
+                    asOfDate: pageRes.asOfDate,
+                    fetchedAt: new Date().toISOString(),
+                    mode: 'merge',
+                    entries: pageRes.entries,
+                  }),
+                  signal: controller.signal,
+                });
+                if (syncRes.ok && !controller.signal.aborted) {
+                  setExtranetSyncVersion((v) => v + 1);
+                }
+              })
+              .catch(() => {
+                // Non-fatal fallback
+              });
+          }
+        }
 
         // Sync saved watchlist entries against returned entries
         if (paramsObj.mode === 'world' || paramsObj.mode === 'live') {
@@ -235,6 +402,7 @@ export default function App() {
     onlyActive,
     sortField,
     sortDirection,
+    extranetSyncVersion,
     fetchRankings,
   ]);
 
@@ -376,19 +544,25 @@ export default function App() {
   );
 
   const handleRefresh = useCallback(() => {
-    fetchCurrentWeekTournaments(true);
-    fetchRankings({
-      discipline: activeDiscipline,
-      mode: rankingMode,
-      page,
-      pageSize,
-      search: debouncedSearch,
-      country: countryFilter,
-      onlyActive,
-      sortBy: sortField,
-      sortDir: sortDirection,
-      forceRefresh: true,
-    });
+    void (async () => {
+      await Promise.all([
+        syncClientExtranet(),
+        syncClientExtranetRankings(activeDiscipline, { force: true }),
+      ]);
+      fetchCurrentWeekTournaments(true);
+      fetchRankings({
+        discipline: activeDiscipline,
+        mode: rankingMode,
+        page,
+        pageSize,
+        search: debouncedSearch,
+        country: countryFilter,
+        onlyActive,
+        sortBy: sortField,
+        sortDir: sortDirection,
+        forceRefresh: true,
+      });
+    })();
   }, [
     activeDiscipline,
     rankingMode,
@@ -399,6 +573,8 @@ export default function App() {
     onlyActive,
     sortField,
     sortDirection,
+    syncClientExtranet,
+    syncClientExtranetRankings,
     fetchCurrentWeekTournaments,
     fetchRankings,
   ]);
