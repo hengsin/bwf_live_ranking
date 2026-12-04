@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   handleCompare,
   handleCurrentWeekTournaments,
+  handleExtranetBreakdownsSync,
   handleExtranetRankingsSync,
   handleExtranetSync,
   handlePlayerProfile,
@@ -67,6 +68,12 @@ export async function createExpressApp(options: StartServerOptions = {}): Promis
   // POST /api/rankings/extranet-sync (client-side browser/WebView BWF Extranet world rankings sync)
   app.post('/api/rankings/extranet-sync', async (req: Request, res: Response) => {
     const result = await handleExtranetRankingsSync((req.body ?? {}) as Record<string, unknown>);
+    res.status(result.status).json(result.data);
+  });
+
+  // POST /api/rankings/extranet-breakdowns-sync (official BWF Extranet 52-week player breakdowns)
+  app.post('/api/rankings/extranet-breakdowns-sync', async (req: Request, res: Response) => {
+    const result = await handleExtranetBreakdownsSync((req.body ?? {}) as Record<string, unknown>);
     res.status(result.status).json(result.data);
   });
 

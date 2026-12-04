@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -23,7 +23,16 @@ import {
   getCountryDisplayName,
   getCountryFlag,
 } from '../utils/countries';
-import { apiFetch } from '../utils/apiFetch';
+import {
+  apiFetch,
+  isCapacitorNativeContext,
+  isChromeExtensionContext,
+} from '../utils/apiFetch';
+import {
+  fetchExtranetRankingBreakdown,
+  fetchExtranetRankingsPage,
+  getCachedExtranetPlayerData,
+} from '../../bwfExtranet';
 
 interface PlayerDossierDrawerProps {
   entry: RankedEntry | null;
@@ -35,6 +44,7 @@ interface PlayerDossierDrawerProps {
   onToggleWatchlist: (entry: RankedEntry) => void;
   onCompareWithPlayer: (entry: RankedEntry) => void;
   onSelectRival: (entry: RankedEntry) => void;
+  onBreakdownSynced?: () => void;
 }
 
 export function PlayerDossierDrawer({
@@ -47,25 +57,38 @@ export function PlayerDossierDrawer({
   onToggleWatchlist,
   onCompareWithPlayer,
   onSelectRival,
+  onBreakdownSynced,
 }: PlayerDossierDrawerProps) {
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showOutsideTop10, setShowOutsideTop10] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const onBreakdownSyncedRef = useRef(onBreakdownSynced);
+  onBreakdownSyncedRef.current = onBreakdownSynced;
+
+  const entryRef = useRef(entry);
+  entryRef.current = entry;
+
+  const entryId = entry?.id ?? null;
+  const entryName = entry?.name ?? null;
 
   useEffect(() => {
-    if (!entry) return;
+    if (!entryId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [entry, onClose]);
+  }, [entryId, onClose]);
 
   useEffect(() => {
-    if (!entry) {
+    const currentEntry = entryRef.current;
+    if (!entryId || !entryName || !currentEntry) {
       setProfile(null);
       setError(null);
+      setLoading(false);
       return;
     }
 
@@ -75,42 +98,116 @@ export function PlayerDossierDrawer({
     setProfile(null);
     setShowOutsideTop10(false);
 
-    apiFetch('/api/player-profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        name: entry.name,
-        discipline,
-        countryCode: entry.countryCode,
-        countryName: entry.countryName,
-        officialPoints: entry.officialPoints ?? entry.points,
-        points: entry.points,
-      }),
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Failed to load live player dossier.');
+    void (async () => {
+      try {
+        let extranetBreakdown: {
+          officialPoints: number;
+          tournamentsCount: number | null;
+          tournaments: Array<{
+            tournament: string;
+            date: string | null;
+            round: string;
+            points: number;
+            counted: boolean | null;
+            url?: string;
+          }>;
+        } | null = null;
+
+        if (!isCapacitorNativeContext() && !isChromeExtensionContext()) {
+          const bdController = new AbortController();
+          const onOuterAbort = () => bdController.abort();
+          controller.signal.addEventListener('abort', onOuterAbort, { once: true });
+          const bdTimeout = window.setTimeout(() => bdController.abort(), 6000);
+          try {
+            let rawPlayerData = getCachedExtranetPlayerData(discipline, entryName);
+            if (!rawPlayerData) {
+              await fetchExtranetRankingsPage(discipline, {
+                page: 1,
+                pageKey: 10,
+                searchKey: entryName,
+                signal: bdController.signal,
+              });
+              rawPlayerData = getCachedExtranetPlayerData(discipline, entryName);
+            }
+            if (rawPlayerData && !bdController.signal.aborted) {
+              const bd = await fetchExtranetRankingBreakdown(discipline, rawPlayerData, {
+                name: entryName,
+                officialPoints: currentEntry.officialPoints ?? currentEntry.points,
+                tournamentsCount: currentEntry.tournamentsCount ?? null,
+                signal: bdController.signal,
+              });
+              if (bd && bd.tournaments.length > 0) {
+                extranetBreakdown = {
+                  officialPoints: bd.officialPoints,
+                  tournamentsCount: bd.tournamentsCount,
+                  tournaments: bd.tournaments,
+                };
+              }
+            }
+          } catch {
+            // Fall back cleanly to server profile resolution
+          } finally {
+            window.clearTimeout(bdTimeout);
+            controller.signal.removeEventListener('abort', onOuterAbort);
+          }
         }
-        setProfile(data as PlayerProfileResponse);
-      })
-      .catch((err) => {
+
+        if (controller.signal.aborted) return;
+
+        const res = await apiFetch('/api/player-profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            name: entryName,
+            discipline,
+            countryCode: currentEntry.countryCode,
+            countryName: currentEntry.countryName,
+            officialPoints: currentEntry.officialPoints ?? currentEntry.points,
+            points: currentEntry.points,
+            ...(extranetBreakdown ? { extranetBreakdown } : {}),
+          }),
+        });
+        const rawText = await res.text();
+        let data: (PlayerProfileResponse & { error?: string }) | null = null;
+        try {
+          data = rawText
+            ? (JSON.parse(rawText) as PlayerProfileResponse & { error?: string })
+            : null;
+        } catch {
+          data = null;
+        }
+        if (!res.ok || !data) {
+          throw new Error(
+            data?.error || `Failed to load live player dossier (HTTP ${res.status}).`,
+          );
+        }
+        if (controller.signal.aborted) return;
+        setProfile(data);
+        if (
+          extranetBreakdown &&
+          data.liveBreakdown &&
+          data.liveBreakdown.livePoints !== currentEntry.points
+        ) {
+          onBreakdownSyncedRef.current?.();
+        }
+      } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         setError(
           err instanceof Error
             ? err.message
             : 'Unable to load player tournament form.',
         );
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
         }
-      });
+      }
+    })();
 
     return () => controller.abort();
-  }, [entry, discipline]);
+  }, [entryId, entryName, discipline, retryNonce]);
 
   if (!entry) return null;
 
@@ -296,7 +393,7 @@ export function PlayerDossierDrawer({
                 )}
               </div>
 
-              {loading && !profile && (
+              {loading && (
                 <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
                   <div className="h-9 w-full rounded-lg bg-slate-100 animate-pulse" />
                   {Array.from({ length: 5 }).map((_, i) => (
@@ -305,7 +402,7 @@ export function PlayerDossierDrawer({
                 </div>
               )}
 
-              {profile?.liveBreakdown && !loading && (() => {
+              {profile?.liveBreakdown && profile.liveBreakdown.items.length > 0 && !loading && (() => {
                 const bd = profile.liveBreakdown;
                 const countedItems = bd.items.filter(
                   (i) => i.status === 'counted' || i.status === 'live-in',
@@ -577,9 +674,18 @@ export function PlayerDossierDrawer({
             )}
 
             {error && !loading && (
-              <div className="p-4 rounded-lg border border-red-200 bg-red-50/50 flex items-start gap-3 text-sm text-slate-700">
-                <AlertCircle className="h-4 w-4 text-[#C8102E] shrink-0 mt-0.5" />
-                <p>{error}</p>
+              <div className="p-4 rounded-lg border border-red-200 bg-red-50/50 flex items-start justify-between gap-3 text-sm text-slate-700">
+                <div className="flex items-start gap-3 min-w-0">
+                  <AlertCircle className="h-4 w-4 text-[#C8102E] shrink-0 mt-0.5" />
+                  <p>{error}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="px-2.5 py-1 text-xs font-semibold text-[#C8102E] hover:bg-red-100/70 rounded-md transition-colors shrink-0"
+                >
+                  Retry
+                </button>
               </div>
             )}
 

@@ -78,6 +78,7 @@ export interface RankedEntry {
   earnedThisWeek?: number;
   expiringPoints?: number;
   projectedDelta?: number;
+  tournamentsCount?: number;
   liveActivity?: LiveActivityInfo | null;
 }
 

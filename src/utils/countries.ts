@@ -73,8 +73,13 @@ export function formatPoints(points: number): string {
 
 export function formatPeakDate(isoDate: string | null): string {
   if (!isoDate) return '';
-  const parsed = new Date(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) return isoDate;
+  const trimmed = isoDate.trim();
+  const weekMatch = /^(\d{4})\s*\/\s*(\d{1,2})$/.exec(trimmed);
+  if (weekMatch) {
+    return `Wk ${Number(weekMatch[2])}, ${weekMatch[1]}`;
+  }
+  const parsed = new Date(`${trimmed}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return trimmed;
   return parsed.toLocaleDateString('en-US', {
     month: 'short',
     year: 'numeric',

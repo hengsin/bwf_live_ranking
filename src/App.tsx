@@ -23,8 +23,10 @@ import type {
 } from './types/rankings';
 import {
   fetchExtranetCurrentWeekDataset,
+  fetchExtranetRankingBreakdown,
   fetchExtranetRankingsForDiscipline,
   fetchExtranetRankingsPage,
+  getCachedExtranetPlayerData,
 } from '../bwfExtranet';
 import {
   apiFetch,
@@ -120,6 +122,8 @@ export default function App() {
   const extranetRankingsSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
   const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
   const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
+  const syncedBreakdownKeysRef = useRef<Set<string>>(new Set());
+  const breakdownSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
 
   const syncClientExtranet = useCallback(async (): Promise<boolean> => {
     // Native Android & Chrome Extension run bwfLiveEngine directly inside Chromium/WebView,
@@ -194,6 +198,108 @@ export default function App() {
     [],
   );
 
+  const syncActiveExtranetBreakdowns = useCallback(
+    async (
+      discipline: DisciplineCode,
+      options: { force?: boolean } = {},
+    ): Promise<boolean> => {
+      if (isCapacitorNativeContext() || isChromeExtensionContext()) {
+        return false;
+      }
+      const existingInFlight = breakdownSyncInFlightRef.current.get(discipline);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+      const task = (async () => {
+        try {
+          const res = await apiFetch(
+            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=1&pageSize=100`,
+          );
+          if (!res.ok) return false;
+          const data = (await res.json()) as RankingsResponse;
+          const activeEntries = Array.isArray(data.entries) ? data.entries : [];
+          if (activeEntries.length === 0) return false;
+
+          const toFetch: Array<{
+            entry: RankedEntry;
+            key: string;
+            rawRow: Record<string, unknown>;
+          }> = [];
+          for (const entry of activeEntries) {
+            if (entry.tournamentsCount !== undefined && entry.tournamentsCount < 10) continue;
+            const key = `${discipline}:${entry.name.toLowerCase()}`;
+            if (!options.force && syncedBreakdownKeysRef.current.has(key)) continue;
+            const rawRow = getCachedExtranetPlayerData(discipline, entry.name);
+            if (!rawRow) continue;
+            toFetch.push({ entry, key, rawRow });
+          }
+          if (toFetch.length === 0) return false;
+
+          const items: Array<{
+            name: string;
+            officialPoints: number;
+            tournamentsCount: number | null;
+            tournaments: Array<{
+              tournament: string;
+              date: string | null;
+              round: string;
+              points: number;
+              counted: boolean | null;
+              url?: string;
+            }>;
+          }> = [];
+
+          // Fetch official 52-week breakdowns in batches of 5 directly from BWF Extranet
+          for (let i = 0; i < toFetch.length; i += 5) {
+            const batch = toFetch.slice(i, i + 5);
+            const results = await Promise.all(
+              batch.map(async ({ entry, key, rawRow }) => {
+                try {
+                  const bd = await fetchExtranetRankingBreakdown(discipline, rawRow, {
+                    name: entry.name,
+                    officialPoints: entry.officialPoints ?? entry.points,
+                    tournamentsCount: entry.tournamentsCount ?? null,
+                  });
+                  if (bd && bd.tournaments.length > 0) {
+                    return { key, bd };
+                  }
+                } catch {
+                  // Individual breakdown failure is non-fatal
+                }
+                return null;
+              }),
+            );
+            for (const item of results) {
+              if (!item) continue;
+              syncedBreakdownKeysRef.current.add(item.key);
+              items.push({
+                name: item.bd.name,
+                officialPoints: item.bd.officialPoints,
+                tournamentsCount: item.bd.tournamentsCount,
+                tournaments: item.bd.tournaments,
+              });
+            }
+          }
+
+          if (items.length === 0) return false;
+          const syncRes = await apiFetch('/api/rankings/extranet-breakdowns-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ discipline, items }),
+          });
+          return syncRes.ok;
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        breakdownSyncInFlightRef.current.delete(discipline);
+      });
+      breakdownSyncInFlightRef.current.set(discipline, task);
+      return task;
+    },
+    [],
+  );
+
   const fetchCurrentWeekTournaments = useCallback(async (forceRefresh = false) => {
     setWeekLoading(true);
     try {
@@ -216,29 +322,39 @@ export default function App() {
     fetchCurrentWeekTournaments(false);
     // Pull live official BWF Extranet results directly from the browser (reflected CORS Origin)
     // and push them into the live engine, then refresh the week strip & live rankings table.
-    void syncClientExtranet().then((synced) => {
+    void syncClientExtranet().then(async (synced) => {
       if (synced && !cancelled) {
         fetchCurrentWeekTournaments(false);
         setExtranetSyncVersion((v) => v + 1);
+        const bdSynced = await syncActiveExtranetBreakdowns(activeDiscipline);
+        if (bdSynced && !cancelled) {
+          setExtranetSyncVersion((v) => v + 1);
+        }
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [fetchCurrentWeekTournaments, syncClientExtranet]);
+  }, [activeDiscipline, fetchCurrentWeekTournaments, syncClientExtranet, syncActiveExtranetBreakdowns]);
 
-  // Sync full official BWF Extranet world rankings (Top 500+) whenever the user selects a discipline
+  // Sync full official BWF Extranet world rankings (Top 500+) and exact 52-week breakdowns for active players
   useEffect(() => {
     let cancelled = false;
-    void syncClientExtranetRankings(activeDiscipline).then((synced) => {
+    void syncClientExtranetRankings(activeDiscipline).then(async (synced) => {
       if (synced && !cancelled) {
         setExtranetSyncVersion((v) => v + 1);
       }
+      if (!cancelled) {
+        const bdSynced = await syncActiveExtranetBreakdowns(activeDiscipline);
+        if (bdSynced && !cancelled) {
+          setExtranetSyncVersion((v) => v + 1);
+        }
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeDiscipline, syncClientExtranetRankings]);
+  }, [activeDiscipline, syncClientExtranetRankings, syncActiveExtranetBreakdowns]);
 
   const fetchRankings = useCallback(
     async (
@@ -543,12 +659,25 @@ export default function App() {
     [activeDiscipline, currentData],
   );
 
+  const handleCloseDossier = useCallback(() => {
+    setSelectedPlayer(null);
+  }, []);
+
+  const handleSelectRivalFromDossier = useCallback((rivalEntry: RankedEntry) => {
+    setSelectedPlayer(rivalEntry);
+  }, []);
+
+  const handleBreakdownSynced = useCallback(() => {
+    setExtranetSyncVersion((v) => v + 1);
+  }, []);
+
   const handleRefresh = useCallback(() => {
     void (async () => {
       await Promise.all([
         syncClientExtranet(),
         syncClientExtranetRankings(activeDiscipline, { force: true }),
       ]);
+      await syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
       fetchCurrentWeekTournaments(true);
       fetchRankings({
         discipline: activeDiscipline,
@@ -575,6 +704,7 @@ export default function App() {
     sortDirection,
     syncClientExtranet,
     syncClientExtranetRankings,
+    syncActiveExtranetBreakdowns,
     fetchCurrentWeekTournaments,
     fetchRankings,
   ]);
@@ -804,10 +934,11 @@ export default function App() {
         allEntries={combinedEntries}
         isWatched={selectedPlayer ? watchlistIds.has(selectedPlayer.id) : false}
         isMobile={isMobile}
-        onClose={() => setSelectedPlayer(null)}
+        onClose={handleCloseDossier}
         onToggleWatchlist={handleToggleWatchlist}
         onCompareWithPlayer={handleCompareFromDossier}
-        onSelectRival={(rivalEntry) => setSelectedPlayer(rivalEntry)}
+        onSelectRival={handleSelectRivalFromDossier}
+        onBreakdownSynced={handleBreakdownSynced}
       />
     </div>
   );

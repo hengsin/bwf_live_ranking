@@ -11,6 +11,8 @@ import {
   fetchBadonavi,
   fetchPlayersTenthBestFloors,
   fetchSinglePlayerFloorWithBreakdown,
+  getExtranetPlayerFloor,
+  ingestExtranetPlayerBreakdown,
   ingestExtranetSyncPayload,
   loadLiveWeekDataset,
   matchAllPlayerRecords,
@@ -28,6 +30,7 @@ import {
   isChromiumClientRuntime,
 } from './bwfExtranet.ts';
 import type {
+  ExtranetBreakdownTournament,
   ExtranetDisciplineCode,
   ExtranetRankingEntry,
   ExtranetRankingsSyncPayload,
@@ -1951,7 +1954,9 @@ export function handleRankings(
           const hasExpiring = matchedExpiringAll.length > 0;
           if (!hasProgress && !hasExpiring) continue;
           if (entry.tournamentsCount !== undefined && entry.tournamentsCount < 10) continue;
-          if (!entry.profileSlug) continue;
+
+          const hasExtranetFloor = Boolean(getExtranetPlayerFloor(discKey, entry.name));
+          if (!hasExtranetFloor && !entry.profileSlug && !isChromiumClientRuntime()) continue;
 
           const matchedPrevActive = matchAllPlayerRecords(entry.name, discPrevYearActive);
           const extraPriorScores = [
@@ -2514,15 +2519,41 @@ export function handlePlayerProfile(
         return;
       }
 
-      const [liveWeek, extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0] =
+      const [liveWeek, extranetRankings, bpSnapshot, wikiMap, raceMap] =
         await Promise.all([
           loadLiveWeekDataset(false),
           loadExtranetRankings(discipline, false),
           loadBadmintonPeopleRankings(false),
           loadWikiWorldMeta(false),
           loadRaceSnapshot(false),
-          fetchBadonaviBucket(discipline, 0, false).catch(() => null),
         ]);
+
+      // If the client passed an official BWF Extranet breakdown for this player, ingest it first
+      // so both this dossier response and live ranking projections use the exact official 52-week data.
+      if (body.extranetBreakdown && typeof body.extranetBreakdown === 'object') {
+        const bdObj = body.extranetBreakdown as Record<string, unknown>;
+        const sanitizedTournaments = sanitizeExtranetBreakdownItems(bdObj.tournaments);
+        if (sanitizedTournaments.length > 0) {
+          const bdPts =
+            typeof bdObj.officialPoints === 'number' && Number.isFinite(bdObj.officialPoints) && bdObj.officialPoints > 0
+              ? Math.round(bdObj.officialPoints)
+              : typeof body.officialPoints === 'number' && Number.isFinite(body.officialPoints) && body.officialPoints > 0
+                ? Math.round(body.officialPoints)
+                : 0;
+          const bdCount =
+            typeof bdObj.tournamentsCount === 'number' && Number.isFinite(bdObj.tournamentsCount)
+              ? Math.round(bdObj.tournamentsCount)
+              : null;
+          ingestExtranetPlayerBreakdown({
+            discipline: discipline as LiveDisciplineCode,
+            name,
+            officialPoints: bdPts,
+            tournamentsCount: bdCount,
+            tournaments: sanitizedTournaments,
+          });
+          profileCache.delete(`${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`);
+        }
+      }
 
       const cacheKey = `${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`;
       const cached = profileCache.get(cacheKey);
@@ -2535,6 +2566,10 @@ export function handlePlayerProfile(
       const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
       const wikiEntries = wikiMap[discipline]?.entries ?? [];
       const raceEntries = raceMap[discipline] ?? [];
+      const bucket0 =
+        extranetEntries.length === 0 && bpEntries.length === 0
+          ? await fetchBadonaviBucket(discipline, 0, false).catch(() => null)
+          : null;
       const topList =
         extranetEntries.length > 0 || bpEntries.length > 0
           ? mergeExtranetAndPrimaryEntries(
@@ -2936,6 +2971,112 @@ export async function handleExtranetRankingsSync(
   });
 }
 
+function sanitizeExtranetBreakdownItems(raw: unknown): ExtranetBreakdownTournament[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ExtranetBreakdownTournament[] = [];
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const tournament =
+      typeof obj.tournament === 'string'
+        ? obj.tournament.replace(/\s+/g, ' ').trim().slice(0, 140)
+        : '';
+    if (!tournament) continue;
+    const points =
+      typeof obj.points === 'number' && Number.isFinite(obj.points) ? Math.round(obj.points) : -1;
+    if (points < 0 || points > 100000) continue;
+    const round =
+      typeof obj.round === 'string' && obj.round.trim()
+        ? obj.round.replace(/\s+/g, ' ').trim().slice(0, 60)
+        : 'Main Draw';
+    const date =
+      typeof obj.date === 'string' && obj.date.trim()
+        ? obj.date.trim().slice(0, 30)
+        : null;
+    const counted =
+      typeof obj.counted === 'boolean' ? obj.counted : null;
+    const url =
+      typeof obj.url === 'string' &&
+      (obj.url.startsWith('https://') || obj.url.startsWith('http://'))
+        ? obj.url.slice(0, 300)
+        : undefined;
+    out.push({ tournament, date, round, points, counted, url });
+  }
+  return out;
+}
+
+export async function handleExtranetBreakdownsSync(
+  body: Record<string, unknown>,
+): Promise<ApiResult> {
+  return runWithResponder(async (res) => {
+    const discipline = String(body.discipline ?? '').toUpperCase().trim();
+    if (!VALID_DISCIPLINES.has(discipline)) {
+      res.status(400).json({ error: 'Invalid discipline. Expected MS, WS, MD, WD, or XD.' });
+      return;
+    }
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Missing breakdown items array.' });
+      return;
+    }
+    if (body.items.length > 100) {
+      res.status(400).json({ error: 'Too many breakdown items in single batch (max 100).' });
+      return;
+    }
+
+    let ingestedCount = 0;
+    for (const rawItem of body.items) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const item = rawItem as Record<string, unknown>;
+      const name =
+        typeof item.name === 'string' ? item.name.replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+      if (!name) continue;
+      const officialPoints =
+        typeof item.officialPoints === 'number' &&
+        Number.isFinite(item.officialPoints) &&
+        item.officialPoints >= 0 &&
+        item.officialPoints <= 500000
+          ? Math.round(item.officialPoints)
+          : 0;
+      const tournamentsCount =
+        typeof item.tournamentsCount === 'number' &&
+        Number.isFinite(item.tournamentsCount) &&
+        item.tournamentsCount >= 0 &&
+        item.tournamentsCount <= 200
+          ? Math.round(item.tournamentsCount)
+          : null;
+      const tournaments = sanitizeExtranetBreakdownItems(item.tournaments);
+      if (tournaments.length === 0) continue;
+
+      const stored = ingestExtranetPlayerBreakdown({
+        discipline: discipline as LiveDisciplineCode,
+        name,
+        officialPoints,
+        tournamentsCount,
+        tournaments,
+      });
+      if (stored) {
+        ingestedCount += 1;
+        // Clear any cached profile for this player so dossier picks up the exact breakdown immediately
+        const prefix = `${discipline}:${normalizeNameKey(name)}:`;
+        for (const key of profileCache.keys()) {
+          if (key.startsWith(prefix)) profileCache.delete(key);
+        }
+      }
+    }
+
+    if (ingestedCount === 0) {
+      res.status(400).json({ error: 'No valid player breakdowns found in payload.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      discipline,
+      ingestedCount,
+    });
+  });
+}
+
 export async function dispatchApiRequest(
   method: string,
   urlPath: string,
@@ -2956,6 +3097,9 @@ export async function dispatchApiRequest(
   }
   if (upperMethod === "POST" && parsed.pathname === "/api/rankings/extranet-sync") {
     return handleExtranetRankingsSync(body ?? {});
+  }
+  if (upperMethod === "POST" && parsed.pathname === "/api/rankings/extranet-breakdowns-sync") {
+    return handleExtranetBreakdownsSync(body ?? {});
   }
   if (upperMethod === "GET" && parsed.pathname === "/api/rankings") {
     return handleRankings(query);

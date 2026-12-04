@@ -12,9 +12,12 @@
 
 import {
   fetchExtranetCurrentWeekDataset,
+  fetchExtranetRankingBreakdown,
+  getCachedExtranetPlayerData,
   isChromiumClientRuntime,
 } from './bwfExtranet.ts';
 import type {
+  ExtranetBreakdownTournament,
   ExtranetMatchRecord,
   ExtranetSyncPayload,
   ExtranetTournamentPayload,
@@ -355,10 +358,10 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
   if (/\b(world championships|olympic games)\b/.test(combined)) return 'G1';
   if (/\bworld tour finals\b|\bwtf\b/.test(combined)) return 'G2L1';
 
-  // Explicit Super 100 tournaments first so "Baoji China Masters" / "Malaysia Super 100" never misclassify
+  // Explicit Super 100 tournaments first so "Baoji China Masters" / "Malaysia Super 100" / "Kudus Indonesia Masters" never misclassify
   if (
     /\bsuper\s*100\b|\bs100\b/.test(combined) ||
-    /\b(baoji\s+china\s+masters|ruichang\s+china\s+masters|kaohsiung\s+masters|al\s+ain\s+masters|guwahati\s+masters|odisha\s+masters|vietnam\s+open|indonesia\s+(masters\s+)?super\s*100|malaysia\s+super\s*100|abu\s+dhabi\s+masters)\b/.test(
+    /\b(baoji\s+china\s+masters|ruichang\s+china\s+masters|kaohsiung\s+masters|al\s+ain\s+masters|guwahati\s+masters|odisha\s+masters|vietnam\s+open|indonesia\s+(masters\s+)?super\s*100|(kudus|pontianak|medan|surabaya|pekanbaru|malang)\s+indonesia\s+masters|indonesia\s+masters\s+(i|ii)\b|malaysia\s+super\s*100|abu\s+dhabi\s+masters)\b/.test(
       combined,
     )
   ) {
@@ -2013,6 +2016,7 @@ export interface ParsedPriorTournament {
   level: string;
   round: string;
   points: number;
+  isCounted?: boolean;
   isExpiring?: boolean;
   url?: string;
 }
@@ -2075,6 +2079,134 @@ export interface PlayerFloorResult {
 const PLAYER_FLOOR_TTL_MS = 30 * 60 * 1000;
 const playerFloorCache = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
 const playerFloorInFlight = new Map<string, Promise<PlayerFloorResult>>();
+
+const extranetBreakdownStore = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
+const extranetBreakdownByTokens = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
+
+function normalizeBreakdownLookupKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function normalizeBreakdownTokenKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .sort()
+    .join(' ');
+}
+
+export function buildFloorResultFromExtranetBreakdown(
+  officialPoints: number,
+  tournamentsCount: number | null | undefined,
+  rawItems: ExtranetBreakdownTournament[],
+): PlayerFloorResult {
+  const mapped: ParsedPriorTournament[] = rawItems
+    .filter((t) => t && typeof t.tournament === 'string' && t.tournament.trim() && Number.isFinite(t.points) && t.points >= 0)
+    .map((t) => {
+      const gradeCode = classifyBwfGrade(t.tournament);
+      return {
+        tournament: t.tournament.trim(),
+        date: t.date ?? null,
+        gradeCode,
+        level: shortBwfLevelLabel(gradeCode, t.tournament),
+        round: t.round || 'Main Draw',
+        points: Math.round(t.points),
+        isCounted: t.counted === null ? undefined : t.counted,
+        url: t.url,
+      };
+    });
+
+  // Sort respecting explicit BWF counted flag first (when validated against officialPoints), else pure top-10 by points
+  const flaggedCounted = mapped.filter((t) => t.isCounted === true);
+  const flaggedSum = flaggedCounted.reduce((sum, t) => sum + t.points, 0);
+  const useExplicitFlags =
+    flaggedCounted.length > 0 &&
+    flaggedCounted.length <= 10 &&
+    (officialPoints <= 0 || Math.abs(flaggedSum - officialPoints) <= 25);
+
+  let countedList: ParsedPriorTournament[];
+  let outsideList: ParsedPriorTournament[];
+
+  if (useExplicitFlags) {
+    countedList = [...flaggedCounted]
+      .sort((a, b) => b.points - a.points || (b.date ?? '').localeCompare(a.date ?? ''))
+      .map((t) => ({ ...t, isCounted: true }));
+    outsideList = mapped
+      .filter((t) => t.isCounted !== true)
+      .sort((a, b) => b.points - a.points || (b.date ?? '').localeCompare(a.date ?? ''))
+      .map((t) => ({ ...t, isCounted: false }));
+  } else {
+    const sorted = [...mapped].sort(
+      (a, b) => b.points - a.points || (b.date ?? '').localeCompare(a.date ?? ''),
+    );
+    countedList = sorted.slice(0, 10).map((t) => ({ ...t, isCounted: true }));
+    outsideList = sorted.slice(10).map((t) => ({ ...t, isCounted: false }));
+  }
+
+  const effectiveTotalEvents = Math.max(
+    tournamentsCount ?? 0,
+    countedList.length + outsideList.length,
+  );
+  const hasFullTen = countedList.length >= 10 && effectiveTotalEvents >= 10;
+
+  const tenthBestFloor = hasFullTen ? countedList[9].points : 0;
+  const eleventhBestFloor = hasFullTen && outsideList.length > 0 ? outsideList[0].points : 0;
+
+  const priorTournaments = [...countedList, ...outsideList];
+  return {
+    tenthBestFloor,
+    eleventhBestFloor,
+    countedPriorScores: countedList.map((t) => t.points),
+    priorTournaments,
+    teamEventNames: [],
+    solverPartition: {
+      knownUsedCount: countedList.length,
+      unshownCount: 0,
+      unshownPointsTotal: 0,
+    },
+    source: !hasFullTen ? 'under-10' : 'profile-exact',
+  };
+}
+
+export function ingestExtranetPlayerBreakdown(params: {
+  discipline: DisciplineCode;
+  name: string;
+  officialPoints: number;
+  tournamentsCount?: number | null;
+  tournaments: ExtranetBreakdownTournament[];
+}): PlayerFloorResult | null {
+  if (!params.name || !Array.isArray(params.tournaments) || params.tournaments.length === 0) {
+    return null;
+  }
+  const result = buildFloorResultFromExtranetBreakdown(
+    params.officialPoints,
+    params.tournamentsCount,
+    params.tournaments,
+  );
+  const record = { expiresAt: Date.now() + PLAYER_FLOOR_TTL_MS, data: result };
+  const exactKey = `${params.discipline}:${normalizeBreakdownLookupKey(params.name)}`;
+  extranetBreakdownStore.set(exactKey, record);
+  const tokenKey = `${params.discipline}:${normalizeBreakdownTokenKey(params.name)}`;
+  if (tokenKey.length > 3) {
+    extranetBreakdownByTokens.set(tokenKey, record);
+  }
+  return result;
+}
+
+export function getExtranetPlayerFloor(
+  discipline: DisciplineCode,
+  name: string,
+): PlayerFloorResult | null {
+  const exact = extranetBreakdownStore.get(`${discipline}:${normalizeBreakdownLookupKey(name)}`);
+  if (exact && exact.expiresAt > Date.now()) return exact.data;
+  const byTokens = extranetBreakdownByTokens.get(
+    `${discipline}:${normalizeBreakdownTokenKey(name)}`,
+  );
+  if (byTokens && byTokens.expiresAt > Date.now()) return byTokens.data;
+  return null;
+}
 
 export function shortBwfLevelLabel(gradeCode: BwfGradeCode, tournamentName = ''): string {
   const lower = tournamentName.toLowerCase();
@@ -2335,6 +2467,34 @@ async function fetchSinglePlayerTenthBestFloor(
   req: PlayerFloorRequest,
   weekStart: string,
 ): Promise<PlayerFloorResult> {
+  // 0. Official BWF Extranet 52-week breakdown takes top priority (exact official 10th-best & full history)
+  const extranetCached = getExtranetPlayerFloor(req.discipline, req.name);
+  if (extranetCached) {
+    return extranetCached;
+  }
+
+  // On Android Capacitor / Chrome Extension, query vue-rankingbreakdown directly if raw playerData is cached
+  if (isChromiumClientRuntime()) {
+    const rawRow = getCachedExtranetPlayerData(req.discipline, req.name);
+    if (rawRow) {
+      const fetched = await fetchExtranetRankingBreakdown(req.discipline, rawRow, {
+        name: req.name,
+        officialPoints: req.officialPoints,
+        tournamentsCount: req.tournamentsCount ?? null,
+      }).catch(() => null);
+      if (fetched && fetched.tournaments.length > 0) {
+        const ingested = ingestExtranetPlayerBreakdown({
+          discipline: req.discipline,
+          name: req.name,
+          officialPoints: req.officialPoints || fetched.officialPoints,
+          tournamentsCount: req.tournamentsCount ?? fetched.tournamentsCount,
+          tournaments: fetched.tournaments,
+        });
+        if (ingested) return ingested;
+      }
+    }
+  }
+
   const isUnderTen = req.tournamentsCount !== undefined && req.tournamentsCount < 10;
 
   // Clause 5.1: < 10 tournaments => zero floor immediately when full breakdown is not needed
@@ -2641,7 +2801,15 @@ export function buildPlayerLivePointsBreakdown(params: {
   } = params;
 
   const isUnderTen = tournamentsCount !== undefined && tournamentsCount < 10;
+  const hasExplicitCounted = (floorData?.priorTournaments ?? []).some(
+    (t) => t.isCounted === true,
+  );
   const prior = [...(floorData?.priorTournaments ?? [])].sort((a, b) => {
+    if (hasExplicitCounted) {
+      const aFlag = a.isCounted === true ? 1 : 0;
+      const bFlag = b.isCounted === true ? 1 : 0;
+      if (bFlag !== aFlag) return bFlag - aFlag;
+    }
     if (b.points !== a.points) return b.points - a.points;
     return (b.date ?? '').localeCompare(a.date ?? '');
   });

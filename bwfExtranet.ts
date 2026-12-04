@@ -778,10 +778,101 @@ function extractCountryCodeFromFlagUrl(value: unknown): string {
   return flagMatch ? flagMatch[1].toUpperCase() : '';
 }
 
+const EXTRANET_COUNTRY_NAME_TO_CODE: Record<string, string> = {
+  china: 'CHN',
+  'people s republic of china': 'CHN',
+  korea: 'KOR',
+  'south korea': 'KOR',
+  'republic of korea': 'KOR',
+  denmark: 'DEN',
+  indonesia: 'INA',
+  japan: 'JPN',
+  malaysia: 'MAS',
+  'chinese taipei': 'TPE',
+  taiwan: 'TPE',
+  india: 'IND',
+  thailand: 'THA',
+  france: 'FRA',
+  spain: 'ESP',
+  'hong kong': 'HKG',
+  'hong kong china': 'HKG',
+  singapore: 'SGP',
+  'united states': 'USA',
+  usa: 'USA',
+  canada: 'CAN',
+  england: 'ENG',
+  'great britain': 'GBR',
+  scotland: 'SCO',
+  wales: 'WAL',
+  netherlands: 'NED',
+  germany: 'GER',
+  bulgaria: 'BUL',
+  australia: 'AUS',
+  brazil: 'BRA',
+  guatemala: 'GUA',
+  vietnam: 'VIE',
+  ireland: 'IRL',
+  belgium: 'BEL',
+  finland: 'FIN',
+  switzerland: 'SUI',
+  sweden: 'SWE',
+  czechia: 'CZE',
+  'czech republic': 'CZE',
+  israel: 'ISR',
+  ukraine: 'UKR',
+  estonia: 'EST',
+  turkey: 'TUR',
+  turkiye: 'TUR',
+  mexico: 'MEX',
+  peru: 'PER',
+  salvador: 'ESA',
+  'el salvador': 'ESA',
+  mauritius: 'MRI',
+  nigeria: 'NGR',
+  'south africa': 'RSA',
+  algeria: 'ALG',
+  egypt: 'EGY',
+  'new zealand': 'NZL',
+  philippines: 'PHI',
+  myanmar: 'MYA',
+  'sri lanka': 'SRI',
+  kazakhstan: 'KAZ',
+  azerbaijan: 'AZE',
+  poland: 'POL',
+  austria: 'AUT',
+  italy: 'ITA',
+  hungary: 'HUN',
+  slovakia: 'SVK',
+  slovenia: 'SLO',
+  croatia: 'CRO',
+  serbia: 'SRB',
+  norway: 'NOR',
+  portugal: 'POR',
+  macau: 'MAC',
+  'macau china': 'MAC',
+  'united arab emirates': 'UAE',
+  uae: 'UAE',
+  bahrain: 'BRN',
+  nepal: 'NEP',
+  pakistan: 'PAK',
+  bangladesh: 'BAN',
+  maldives: 'MDV',
+  uganda: 'UGA',
+  kenya: 'KEN',
+};
+
+function mapCountryNameToCode(name: string): string {
+  if (!name) return '';
+  const key = name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+  return EXTRANET_COUNTRY_NAME_TO_CODE[key] ?? '';
+}
+
 function extractCountryInfoFromObj(obj: UnknownRecord | null): { code: string; name: string } {
   if (!obj) return { code: '', name: '' };
 
   const nestedCountry =
+    asRecord(obj.p1_country_model) ??
+    asRecord(obj.p2_country_model) ??
     asRecord(obj.country_model) ??
     asRecord(obj.countryModel) ??
     asRecord(obj.country) ??
@@ -822,6 +913,7 @@ function extractCountryInfoFromObj(obj: UnknownRecord | null): { code: string; n
       nestedCountry?.flag_url,
       nestedCountry?.flagUrl,
       nestedCountry?.flag,
+      nestedCountry?.flag_name_svg,
     ];
     for (const cand of flagCandidates) {
       const fromUrl = extractCountryCodeFromFlagUrl(cand);
@@ -846,6 +938,14 @@ function extractCountryInfoFromObj(obj: UnknownRecord | null): { code: string; n
       name = cleaned;
       break;
     }
+  }
+
+  if (!code && name) {
+    code = mapCountryNameToCode(name);
+  }
+  if (!code && typeof nestedCountry?.flag_name_svg === 'string') {
+    const stem = nestedCountry.flag_name_svg.replace(/\.svg$/i, '').replace(/[_-]+/g, ' ');
+    code = mapCountryNameToCode(stem);
   }
 
   return { code, name };
@@ -975,6 +1075,7 @@ function parseExtranetRankingRow(
   const countryName = rowCountry.name || p1Country.name || p2Country.name || countryCode;
 
   const previousRankRaw =
+    parseLooseInt(row.rank_previous) ??
     parseLooseInt(row.previous_rank) ??
     parseLooseInt(row.previousRank) ??
     parseLooseInt(row.last_rank) ??
@@ -1141,7 +1242,11 @@ export function parseExtranetRankingTableResponse(
     const parsed: ExtranetRankingEntry[] = [];
     for (const rawRow of rawRows) {
       const row = parseExtranetRankingRow(rawRow, isDoubles);
-      if (row) parsed.push(row);
+      if (row) {
+        parsed.push(row);
+        const rec = asRecord(rawRow);
+        if (rec) cacheExtranetPlayerData(discipline, row.name, rec);
+      }
     }
     if (parsed.length > 0) {
       entries = parsed;
@@ -1374,4 +1479,411 @@ export async function fetchExtranetRankingsForDiscipline(
     entries,
   };
 }
+
+// ============================================================================
+// DIRECT BWF EXTRANET 52-WEEK RANKING BREAKDOWN (`/api/vue-rankingbreakdown`)
+// ============================================================================
+
+export interface ExtranetBreakdownTournament {
+  tournament: string;
+  date: string | null;
+  round: string;
+  points: number;
+  counted: boolean | null;
+  url?: string;
+}
+
+export interface ExtranetPlayerBreakdownResult {
+  discipline: ExtranetDisciplineCode;
+  name: string;
+  officialPoints: number;
+  tournamentsCount: number | null;
+  tournaments: ExtranetBreakdownTournament[];
+}
+
+const extranetRawPlayerDataCache = new Map<string, UnknownRecord>();
+const extranetRawPlayerDataByTokens = new Map<string, UnknownRecord>();
+
+function normalizeExtranetNameKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function normalizeExtranetTokenKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .sort()
+    .join(' ');
+}
+
+function cacheExtranetPlayerData(
+  discipline: ExtranetDisciplineCode,
+  name: string,
+  rawRow: UnknownRecord,
+): void {
+  const exactKey = `${discipline}:${normalizeExtranetNameKey(name)}`;
+  extranetRawPlayerDataCache.set(exactKey, rawRow);
+  const tokenKey = `${discipline}:${normalizeExtranetTokenKey(name)}`;
+  if (tokenKey.length > 3) {
+    extranetRawPlayerDataByTokens.set(tokenKey, rawRow);
+  }
+}
+
+export function getCachedExtranetPlayerData(
+  discipline: ExtranetDisciplineCode,
+  name: string,
+): UnknownRecord | null {
+  const exact = extranetRawPlayerDataCache.get(`${discipline}:${normalizeExtranetNameKey(name)}`);
+  if (exact) return exact;
+  const byTokens = extranetRawPlayerDataByTokens.get(
+    `${discipline}:${normalizeExtranetTokenKey(name)}`,
+  );
+  return byTokens ?? null;
+}
+
+function normalizeBreakdownRoundLabel(raw: unknown): string {
+  const cleaned = cleanText(
+    typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : raw,
+  );
+  if (!cleaned) return 'Main Draw';
+  const lower = cleaned.toLowerCase();
+  if (lower === '1' || lower === 'w' || lower === 'win' || lower === 'winner') return 'Winner';
+  if (lower === '2' || lower === 'f' || lower === 'ru' || lower === 'runner-up' || lower === 'finalist') {
+    return 'Runner-up';
+  }
+  if (lower === '3' || lower === '3/4' || lower === '3-4' || lower === 'sf' || lower === 'semi-final' || lower === 'semifinal') {
+    return 'Semifinalist';
+  }
+  if (lower === '5' || lower === '5/8' || lower === '5-8' || lower === 'qf' || lower === 'quarter-final' || lower === 'quarterfinal') {
+    return 'Quarterfinalist';
+  }
+  if (lower === '9' || lower === '9/16' || lower === '9-16' || lower === 'r16') return 'R16';
+  if (lower === '17' || lower === '17/32' || lower === '17-32' || lower === 'r32') return 'R32';
+  if (lower === '33' || lower === '33/64' || lower === '33-64' || lower === 'r64') return 'R64';
+  if (lower === '65' || lower === '65/128' || lower === '65-128' || lower === 'r128') return 'R128';
+  return cleaned;
+}
+
+function parseOptionalCountedFlag(row: UnknownRecord): boolean | null {
+  const flagCandidates = [
+    row.ranking_calc,
+    row.rankingCalc,
+    row.is_counted,
+    row.isCounted,
+    row.counted,
+    row.used,
+    row.is_used,
+    row.isUsed,
+    row.included,
+    row.in_ranking,
+    row.inRanking,
+    row.best_ten,
+    row.bestTen,
+  ];
+  for (const val of flagCandidates) {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'number' && (val === 0 || val === 1)) return val === 1;
+    if (typeof val === 'string') {
+      const lower = val.trim().toLowerCase();
+      if (lower === '1' || lower === 'true' || lower === 'yes' || lower === 'counted' || lower === 'used') {
+        return true;
+      }
+      if (lower === '0' || lower === 'false' || lower === 'no' || lower === 'uncounted' || lower === 'unused') {
+        return false;
+      }
+    }
+  }
+  return null;
+}
+
+function parseExtranetBreakdownRow(
+  rawItem: unknown,
+  forcedCounted: boolean | null = null,
+): ExtranetBreakdownTournament | null {
+  const row = asRecord(rawItem);
+  if (!row) return null;
+
+  const tmtObj =
+    asRecord(row.tournament_model) ??
+    asRecord(row.tournamentModel) ??
+    asRecord(row.tournament) ??
+    asRecord(row.tmt_model) ??
+    asRecord(row.tmtModel) ??
+    asRecord(row.tmt);
+
+  const tournament =
+    cleanText(
+      row.tournament_name ??
+        row.tournamentName ??
+        row.tmt_name ??
+        row.tmtName ??
+        row.event_name ??
+        row.eventName ??
+        row.name ??
+        row.title ??
+        (typeof row.tournament === 'string' ? row.tournament : ''),
+    ) ||
+    cleanText(
+      tmtObj?.name ?? tmtObj?.title ?? tmtObj?.tournament_name ?? tmtObj?.tmt_name,
+    );
+
+  if (!tournament) return null;
+
+  const points =
+    parseLooseInt(row.points) ??
+    parseLooseInt(row.point) ??
+    parseLooseInt(row.rank_points) ??
+    parseLooseInt(row.ranking_points) ??
+    parseLooseInt(row.total_points) ??
+    parseLooseInt(row.score) ??
+    parseLooseInt(row.pts);
+
+  if (points === null || points < 0) return null;
+
+  const round = normalizeBreakdownRoundLabel(
+    row.result ??
+      row.round ??
+      row.round_name ??
+      row.roundName ??
+      row.finish ??
+      row.position ??
+      row.pos ??
+      row.rank ??
+      row.place ??
+      row.stage,
+  );
+
+  const rawDate =
+    row.date ??
+    row.end_date ??
+    row.endDate ??
+    row.start_date ??
+    row.startDate ??
+    row.tournament_date ??
+    row.tmt_date ??
+    row.week_date ??
+    tmtObj?.end_date ??
+    tmtObj?.start_date ??
+    tmtObj?.date;
+  const isoDate = typeof rawDate === 'string' ? extractIsoDate(rawDate) : '';
+  const date = isoDate || (typeof rawDate === 'string' && rawDate.trim() ? cleanText(rawDate) : null);
+
+  let url: string | undefined;
+  const rawUrl = row.url ?? row.tmt_url ?? row.link ?? tmtObj?.url ?? tmtObj?.tmtLink;
+  if (typeof rawUrl === 'string' && rawUrl.trim()) {
+    const trimmed = rawUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      url = trimmed;
+    } else if (trimmed.startsWith('/')) {
+      url = `https://bwfbadminton.com${trimmed}`;
+    }
+  } else if (tmtObj?.id && tmtObj?.slug) {
+    url = `https://bwfbadminton.com/tournament/${encodeURIComponent(String(tmtObj.id))}/${encodeURIComponent(String(tmtObj.slug))}/`;
+  }
+
+  const counted = forcedCounted !== null ? forcedCounted : parseOptionalCountedFlag(row);
+
+  return {
+    tournament,
+    date,
+    round,
+    points,
+    counted,
+    url,
+  };
+}
+
+function findDeepBreakdownRows(
+  node: unknown,
+  depth = 0,
+): ExtranetBreakdownTournament[] {
+  if (depth > 4 || !node || typeof node !== 'object') return [];
+  const direct = toRowCandidateArray(node);
+  if (direct.length > 0) {
+    const parsed: ExtranetBreakdownTournament[] = [];
+    for (const item of direct) {
+      const row = parseExtranetBreakdownRow(item);
+      if (row) parsed.push(row);
+    }
+    if (parsed.length > 0) return parsed;
+  }
+  const rec = asRecord(node);
+  if (!rec) return [];
+  let best: ExtranetBreakdownTournament[] = [];
+  for (const val of Object.values(rec)) {
+    if (!val || typeof val !== 'object') continue;
+    const child = findDeepBreakdownRows(val, depth + 1);
+    if (child.length > best.length) best = child;
+  }
+  return best;
+}
+
+export function parseExtranetRankingBreakdownResponse(
+  json: unknown,
+  discipline: ExtranetDisciplineCode,
+  name: string,
+  fallbackOfficialPoints = 0,
+  fallbackTournamentsCount: number | null = null,
+): ExtranetPlayerBreakdownResult {
+  const root = asRecord(json);
+  const resultsObj = asRecord(root?.results);
+  const dataObj = asRecord(root?.data);
+
+  const tournaments: ExtranetBreakdownTournament[] = [];
+
+  // Pattern A: split counted/used and uncounted/other arrays
+  const countedBuckets = [
+    resultsObj?.counted,
+    resultsObj?.used,
+    resultsObj?.counting,
+    resultsObj?.included,
+    root?.counted,
+    root?.used,
+  ];
+  const uncountedBuckets = [
+    resultsObj?.uncounted,
+    resultsObj?.unused,
+    resultsObj?.other,
+    resultsObj?.excluded,
+    resultsObj?.not_counted,
+    root?.uncounted,
+    root?.unused,
+    root?.other,
+  ];
+  let foundSplit = false;
+  for (const b of countedBuckets) {
+    const arr = toRowCandidateArray(b);
+    if (arr.length > 0) {
+      for (const item of arr) {
+        const parsed = parseExtranetBreakdownRow(item, true);
+        if (parsed) {
+          tournaments.push(parsed);
+          foundSplit = true;
+        }
+      }
+    }
+  }
+  if (foundSplit) {
+    for (const b of uncountedBuckets) {
+      const arr = toRowCandidateArray(b);
+      for (const item of arr) {
+        const parsed = parseExtranetBreakdownRow(item, false);
+        if (parsed) tournaments.push(parsed);
+      }
+    }
+  }
+
+  // Pattern B: single list of 52-week tournaments (with optional ranking_calc/counted flag per row)
+  if (tournaments.length === 0) {
+    const listCandidates = [
+      resultsObj?.data,
+      resultsObj?.breakdown,
+      resultsObj?.tournaments,
+      resultsObj?.points,
+      resultsObj?.items,
+      resultsObj?.rows,
+      root?.results,
+      dataObj?.data,
+      root?.data,
+      root?.breakdown,
+      root?.tournaments,
+      json,
+    ];
+    for (const cand of listCandidates) {
+      const arr = toRowCandidateArray(cand);
+      if (arr.length === 0) continue;
+      const parsed: ExtranetBreakdownTournament[] = [];
+      for (const item of arr) {
+        const row = parseExtranetBreakdownRow(item);
+        if (row) parsed.push(row);
+      }
+      if (parsed.length > 0) {
+        tournaments.push(...parsed);
+        break;
+      }
+    }
+  }
+
+  // Pattern C: deep structural scan
+  if (tournaments.length === 0) {
+    tournaments.push(...findDeepBreakdownRows(json));
+  }
+
+  const countedSum = tournaments
+    .filter((t) => t.counted === true)
+    .reduce((sum, t) => sum + t.points, 0);
+  const officialPoints =
+    fallbackOfficialPoints > 0
+      ? fallbackOfficialPoints
+      : countedSum > 0
+        ? countedSum
+        : [...tournaments]
+            .sort((a, b) => b.points - a.points)
+            .slice(0, 10)
+            .reduce((sum, t) => sum + t.points, 0);
+
+  return {
+    discipline,
+    name,
+    officialPoints,
+    tournamentsCount: fallbackTournamentsCount ?? (tournaments.length > 0 ? tournaments.length : null),
+    tournaments,
+  };
+}
+
+/**
+ * Fetches the official 52-week ranking points breakdown for a specific player/pair directly from:
+ * `GET https://extranet-lv.bwfbadminton.com/api/vue-rankingbreakdown?rankId=2&catId=...&playerData=...`
+ */
+export async function fetchExtranetRankingBreakdown(
+  discipline: ExtranetDisciplineCode,
+  rawPlayerData: UnknownRecord,
+  options: {
+    name?: string;
+    officialPoints?: number;
+    tournamentsCount?: number | null;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ExtranetPlayerBreakdownResult | null> {
+  const cat = EXTRANET_RANKING_CATEGORIES[discipline];
+  if (!cat) return null;
+
+  const params = new URLSearchParams({
+    rankId: '2',
+    catId: String(cat.catId),
+    playerData: JSON.stringify(rawPlayerData),
+  });
+
+  const res = await bwfExtranetFetch(
+    `${BWF_EXTRANET_BASE}/api/vue-rankingbreakdown?${params.toString()}`,
+    { signal: options.signal },
+  );
+  if (!res.ok) return null;
+
+  const json = (await res.json()) as unknown;
+  const fallbackName =
+    options.name ||
+    parseExtranetRankingRow(rawPlayerData, cat.doubles)?.name ||
+    'Player';
+  const fallbackPts =
+    options.officialPoints ??
+    parseLooseInt(rawPlayerData.points) ??
+    0;
+  const fallbackCount =
+    options.tournamentsCount ??
+    parseLooseInt(rawPlayerData.tournaments) ??
+    null;
+
+  const parsed = parseExtranetRankingBreakdownResponse(
+    json,
+    discipline,
+    fallbackName,
+    fallbackPts,
+    fallbackCount,
+  );
+  return parsed.tournaments.length > 0 ? parsed : null;
+}
+
 
