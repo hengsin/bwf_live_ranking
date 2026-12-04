@@ -240,11 +240,11 @@ function mapExtranetDiscipline(match: RawExtranetDayMatch): ExtranetDisciplineCo
     .toUpperCase();
   if (!raw) return null;
   if (/\bU1[13579]\b|\bU2[13]\b|JUNIOR|PARA/.test(raw)) return null;
-  if (/\bMS\b|MEN'?S\s+SINGLES|MEN\s+SINGLES/.test(raw)) return 'MS';
-  if (/\bWS\b|WOMEN'?S\s+SINGLES|WOMEN\s+SINGLES/.test(raw)) return 'WS';
-  if (/\bMD\b|MEN'?S\s+DOUBLES|MEN\s+DOUBLES/.test(raw)) return 'MD';
-  if (/\bWD\b|WOMEN'?S\s+DOUBLES|WOMEN\s+DOUBLES/.test(raw)) return 'WD';
-  if (/\bXD\b|MIXED\s+DOUBLES/.test(raw)) return 'XD';
+  if (/\bWS\b|\bWOMEN'?S\s+SINGLES\b|\bWOMEN\s+SINGLES\b/.test(raw)) return 'WS';
+  if (/\bWD\b|\bWOMEN'?S\s+DOUBLES\b|\bWOMEN\s+DOUBLES\b/.test(raw)) return 'WD';
+  if (/\bXD\b|\bMIXED\s+DOUBLES\b/.test(raw)) return 'XD';
+  if (/\bMS\b|\bMEN'?S\s+SINGLES\b|\bMEN\s+SINGLES\b/.test(raw)) return 'MS';
+  if (/\bMD\b|\bMEN'?S\s+DOUBLES\b|\bMEN\s+DOUBLES\b/.test(raw)) return 'MD';
   return null;
 }
 
