@@ -10,8 +10,8 @@ import {
   formatPeakDate,
   formatPoints,
   getCountryDisplayName,
-  getCountryFlag,
 } from '../utils/countries';
+import { CountryFlag } from './CountryFlag';
 import { apiFetch } from '../utils/apiFetch';
 
 const DETAIL_IMAGE_PATH = '/src/assets/images/bwf_shuttle_detail_1795925425321.jpg';
@@ -201,9 +201,15 @@ export function HeadToHeadView({
               {/* Player Identity Strip */}
               <div className="grid grid-cols-2 divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/50">
                 <div className="p-3.5 sm:p-5 min-w-0">
-                  <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                    {getCountryFlag(playerA.countryCode)}{' '}
-                    {getCountryDisplayName(playerA.countryCode, playerA.countryName)}
+                  <p className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1.5 min-w-0">
+                    <CountryFlag
+                      code={playerA.countryCode}
+                      name={playerA.countryName}
+                      size="sm"
+                    />
+                    <span className="truncate">
+                      {getCountryDisplayName(playerA.countryCode, playerA.countryName)}
+                    </span>
                   </p>
                   <p className="mt-1 font-display text-lg sm:text-2xl font-bold text-slate-900 truncate">
                     {playerA.name}
@@ -214,9 +220,15 @@ export function HeadToHeadView({
                   </p>
                 </div>
                 <div className="p-3.5 sm:p-5 text-right min-w-0">
-                  <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                    {getCountryDisplayName(playerB.countryCode, playerB.countryName)}{' '}
-                    {getCountryFlag(playerB.countryCode)}
+                  <p className="text-[11px] sm:text-xs text-slate-500 flex items-center justify-end gap-1.5 min-w-0">
+                    <span className="truncate">
+                      {getCountryDisplayName(playerB.countryCode, playerB.countryName)}
+                    </span>
+                    <CountryFlag
+                      code={playerB.countryCode}
+                      name={playerB.countryName}
+                      size="sm"
+                    />
                   </p>
                   <p className="mt-1 font-display text-lg sm:text-2xl font-bold text-slate-900 truncate">
                     {playerB.name}

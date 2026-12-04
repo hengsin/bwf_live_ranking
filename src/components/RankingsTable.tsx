@@ -30,8 +30,8 @@ import {
   exportRankingsToCsv,
   formatPoints,
   getCountryDisplayName,
-  getCountryFlag,
 } from '../utils/countries';
+import { CountryFlag } from './CountryFlag';
 
 interface RankingsTableProps {
   discipline: DisciplineCode;
@@ -609,8 +609,12 @@ export function RankingsTable({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
-                      <span className="inline-flex items-center gap-1 shrink-0">
-                        <span aria-hidden="true">{getCountryFlag(entry.countryCode)}</span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <CountryFlag
+                          code={entry.countryCode}
+                          name={entry.countryName}
+                          size="xs"
+                        />
                         <span className="font-mono text-[11px] font-medium text-slate-700">
                           {entry.countryCode}
                         </span>
@@ -1025,9 +1029,11 @@ export function RankingsTable({
                       {/* Nation */}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-2 text-slate-600">
-                          <span aria-hidden="true" className="text-base leading-none">
-                            {getCountryFlag(entry.countryCode)}
-                          </span>
+                          <CountryFlag
+                            code={entry.countryCode}
+                            name={entry.countryName}
+                            size="md"
+                          />
                           <span className="font-mono text-xs font-medium text-slate-800">
                             {entry.countryCode}
                           </span>

@@ -21,8 +21,8 @@ import {
   formatPeakDate,
   formatPoints,
   getCountryDisplayName,
-  getCountryFlag,
 } from '../utils/countries';
+import { CountryFlag } from './CountryFlag';
 import {
   apiFetch,
   isCapacitorNativeContext,
@@ -257,9 +257,15 @@ export function PlayerDossierDrawer({
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">Rank #{entry.rank}</span>
                 <span aria-hidden="true">·</span>
-                <span className="truncate">
-                  {getCountryFlag(entry.countryCode)}{' '}
-                  {getCountryDisplayName(entry.countryCode, entry.countryName)}
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <CountryFlag
+                    code={entry.countryCode}
+                    name={entry.countryName}
+                    size="sm"
+                  />
+                  <span className="truncate">
+                    {getCountryDisplayName(entry.countryCode, entry.countryName)}
+                  </span>
                 </span>
               </div>
               <h2

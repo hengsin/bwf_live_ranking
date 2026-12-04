@@ -11,8 +11,8 @@ import {
   formatPeakDate,
   formatPoints,
   getCountryDisplayName,
-  getCountryFlag,
 } from '../utils/countries';
+import { CountryFlag } from './CountryFlag';
 
 const HERO_IMAGE_PATH = '/src/assets/images/hero_badminton_arena_1795925425070.jpg';
 
@@ -117,7 +117,12 @@ export function LeaderHero({
                 </h1>
                 <div className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-200">
                   <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                    <span aria-hidden="true">{getCountryFlag(leader.countryCode)}</span>
+                    <CountryFlag
+                      code={leader.countryCode}
+                      name={leader.countryName}
+                      size="sm"
+                      onDark
+                    />
                     <span>{getCountryDisplayName(leader.countryCode, leader.countryName)}</span>
                     <span className="font-mono text-[11px] sm:text-xs text-slate-300">
                       {leader.countryCode}
@@ -297,11 +302,9 @@ export function LeaderHero({
             <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
           ) : leadingNation ? (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
-                <span className="mr-1.5" aria-hidden="true">
-                  {getCountryFlag(leadingNation.code)}
-                </span>
-                {leadingNation.name}
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 flex items-center gap-2 min-w-0">
+                <CountryFlag code={leadingNation.code} name={leadingNation.name} size="md" />
+                <span className="truncate">{leadingNation.name}</span>
               </p>
               <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 truncate">
                 {leadingNation.count} in Top 50 ({leadingNation.code})

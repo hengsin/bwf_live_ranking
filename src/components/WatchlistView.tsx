@@ -5,8 +5,8 @@ import {
   formatPoints,
   formatRelativeTime,
   getCountryDisplayName,
-  getCountryFlag,
 } from '../utils/countries';
+import { CountryFlag } from './CountryFlag';
 
 interface WatchlistViewProps {
   items: WatchlistItem[];
@@ -101,7 +101,7 @@ export function WatchlistView({
                     {item.discipline}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span aria-hidden="true">{getCountryFlag(item.countryCode)}</span>
+                  <CountryFlag code={item.countryCode} name={item.countryName} size="xs" />
                   <span className="font-mono text-slate-700">{item.countryCode}</span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate">{formatRelativeTime(item.updatedAt)}</span>
@@ -199,15 +199,19 @@ export function WatchlistView({
                         {item.name}
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap text-slate-600">
-                        <span className="mr-1.5" aria-hidden="true">
-                          {getCountryFlag(item.countryCode)}
-                        </span>
-                        <span className="font-mono text-xs text-slate-800 mr-1.5">
-                          {item.countryCode}
-                        </span>
-                        <span className="text-xs text-slate-400 hidden sm:inline">
-                          {getCountryDisplayName(item.countryCode, item.countryName)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <CountryFlag
+                            code={item.countryCode}
+                            name={item.countryName}
+                            size="md"
+                          />
+                          <span className="font-mono text-xs text-slate-800">
+                            {item.countryCode}
+                          </span>
+                          <span className="text-xs text-slate-400 hidden sm:inline">
+                            {getCountryDisplayName(item.countryCode, item.countryName)}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
                         {formatPoints(item.points)}
