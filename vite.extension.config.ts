@@ -5,10 +5,14 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8'),
+  ) as { version?: string };
   return {
     base: './',
     define: {
       'import.meta.env.VITE_BUILD_TARGET': JSON.stringify('extension'),
+      __APP_VERSION__: JSON.stringify(pkg.version ?? '1.0.2'),
     },
     plugins: [
       react(),

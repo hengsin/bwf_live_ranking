@@ -785,7 +785,7 @@ export default function App() {
         <main
           className={`flex-1 w-full max-w-[1280px] mx-auto px-safe ${
             isMobile
-              ? 'px-3 pt-3 pb-mobile-nav space-y-3.5'
+              ? 'px-3 pt-3 pb-4 space-y-3.5'
               : 'px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6'
           }`}
         >
@@ -913,6 +913,20 @@ export default function App() {
             />
           )}
         </main>
+
+        <footer
+          className={`w-full max-w-[1280px] mx-auto px-safe ${
+            isMobile
+              ? 'px-3 pb-mobile-nav pt-1'
+              : 'px-4 sm:px-6 lg:px-8 pb-6 pt-2'
+          }`}
+        >
+          <div className="flex justify-end">
+            <span className="font-mono text-xs text-slate-400 select-none">
+              v{__APP_VERSION__}
+            </span>
+          </div>
+        </footer>
       </div>
 
       {isMobile && (
