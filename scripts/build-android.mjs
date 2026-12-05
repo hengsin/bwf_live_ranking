@@ -116,7 +116,7 @@ function syncAndroidMetadataAndIcons() {
     fs.writeFileSync(buildGradlePath, gradle);
   }
 
-  // 2. Sync adaptive icon background color to ShuttleRank crimson (#C8102E)
+  // 2. Sync adaptive icon background color to ShuttleRank royal navy (#183566)
   const icBgPath = path.join(
     androidDir,
     'app',
@@ -129,7 +129,7 @@ function syncAndroidMetadataAndIcons() {
   if (fs.existsSync(icBgPath)) {
     fs.writeFileSync(
       icBgPath,
-      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#C8102E</color>\n</resources>\n`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#183566</color>\n</resources>\n`,
     );
   }
 

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ShuttleRank — BWF Live Rankings",
   "short_name": "ShuttleRank",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Live Badminton World Federation (BWF) rankings dashboard across all five disciplines with live V6.0 projections, player dossiers, watchlist, and head-to-head comparison.",
   "icons": {
     "16": "icons/icon-16.png",

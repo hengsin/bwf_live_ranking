@@ -96,11 +96,11 @@ export function UpdateNotifierBanner() {
   return (
     <div
       role="status"
-      className="bg-slate-900 text-white border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-2.5"
+      className="bg-[#111522] dark:bg-[#161c2d] text-slate-50 border-b border-indigo-500/25 px-4 sm:px-6 lg:px-8 py-2.5"
     >
       <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Download className="h-4 w-4 text-[#FF4D6A] shrink-0" />
+          <Download className="h-4 w-4 text-cyan-400 shrink-0" />
           <p className="truncate">
             <span className="font-semibold">ShuttleRank v{updateInfo.latestVersion} is available</span>
             <span className="text-slate-300 ml-2">
@@ -113,7 +113,7 @@ export function UpdateNotifierBanner() {
           <button
             type="button"
             onClick={handleOpenRelease}
-            className="px-3 py-1 rounded-md bg-[#C8102E] hover:bg-[#a60d26] text-white text-xs font-semibold transition-colors"
+            className="px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
           >
             Download Update
           </button>

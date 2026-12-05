@@ -42,7 +42,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary mobile navigation"
-      className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe px-safe"
+      className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#111522]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#222a3f] pb-safe px-safe transition-colors"
     >
       <div className="grid grid-cols-3 h-14 max-w-xl mx-auto">
         {items.map((item) => {
@@ -54,14 +54,16 @@ export function MobileBottomNav({
               type="button"
               onClick={() => onSelectView(item.view)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#C8102E] ${
-                isActive ? 'text-[#C8102E]' : 'text-slate-500 active:text-slate-900'
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+                isActive
+                  ? 'text-indigo-600 dark:text-indigo-400'
+                  : 'text-slate-500 dark:text-slate-400 active:text-slate-900 dark:active:text-slate-100'
               }`}
             >
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-b-full bg-[#C8102E]"
+                  className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-b-full bg-gradient-to-r from-indigo-600 to-cyan-500 dark:from-indigo-400 dark:to-cyan-400"
                 />
               )}
               <Icon

@@ -47,41 +47,32 @@ export function TopBar({
           : disciplineInfo.label;
 
     return (
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe px-safe">
+      <header className="sticky top-0 z-20 bg-white/90 dark:bg-[#111522]/90 backdrop-blur-md border-b border-slate-200 dark:border-[#222a3f] pt-safe px-safe transition-colors">
         <div className="h-[52px] px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={onOpenMobileMenu}
               aria-label="Open navigation menu"
-              className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-slate-700 active:bg-slate-100 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+              className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-slate-700 dark:text-slate-300 active:bg-[#eef2ff] dark:active:bg-[#1a2236] rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
             >
               <Menu className="h-5 w-5" />
             </button>
 
             <div className="flex items-center gap-2 min-w-0">
-              <svg
+              <img
+                src="./brand-icon.png?v=3"
+                alt=""
                 aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-4 w-4 text-[#C8102E] shrink-0"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M5 19l5.5-5.5" />
-                <path d="M9 15l10-10-4-1-6 6" />
-                <path d="M13 11l6-6 1 4-6 6" />
-                <circle cx="5.5" cy="18.5" r="2.2" fill="currentColor" stroke="none" />
-              </svg>
-              <span className="font-display text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+                className="h-6 w-6 rounded-md object-cover ring-1 ring-slate-900/10 dark:ring-white/15 shadow-2xs shrink-0"
+              />
+              <span className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0">
                 ShuttleRank
               </span>
-              <span className="text-slate-300 shrink-0" aria-hidden="true">
+              <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">
                 /
               </span>
-              <span className="text-sm font-semibold text-slate-700 truncate">
+              <span className="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate">
                 {mobileTitle}
               </span>
             </div>
@@ -92,7 +83,7 @@ export function TopBar({
             onClick={onRefresh}
             disabled={isRefreshing}
             aria-label={isRefreshing ? 'Syncing live data' : 'Refresh live data'}
-            className="min-h-[44px] min-w-[44px] -mr-1 inline-flex items-center justify-center text-[#C8102E] active:bg-[#C8102E]/10 disabled:opacity-50 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+            className="min-h-[44px] min-w-[44px] -mr-1 inline-flex items-center justify-center text-indigo-600 dark:text-cyan-400 active:bg-indigo-600/10 dark:active:bg-cyan-400/15 disabled:opacity-50 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
           >
             <RefreshCw
               className={`h-5 w-5 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -104,14 +95,14 @@ export function TopBar({
   }
 
   return (
-    <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200 pt-safe px-safe">
+    <header className="sticky top-0 z-20 bg-white/90 dark:bg-[#111522]/90 backdrop-blur-md border-b border-slate-200 dark:border-[#222a3f] pt-safe px-safe transition-colors">
       <div className="h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open navigation menu"
-            className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E]"
+            className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-[#eef2ff] dark:hover:bg-[#1a2236] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -120,13 +111,13 @@ export function TopBar({
             aria-label="Breadcrumb"
             className="flex items-center gap-2 text-sm min-w-0"
           >
-            <span className="text-slate-500 truncate whitespace-nowrap">
+            <span className="text-slate-500 dark:text-slate-400 truncate whitespace-nowrap">
               {sectionTitle}
             </span>
-            <span className="text-slate-300 shrink-0" aria-hidden="true">
+            <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">
               /
             </span>
-            <span className="font-semibold text-slate-900 truncate whitespace-nowrap">
+            <span className="font-semibold text-slate-900 dark:text-slate-50 truncate whitespace-nowrap">
               {breadcrumbLeaf}
             </span>
           </nav>
@@ -137,7 +128,7 @@ export function TopBar({
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#C8102E] hover:bg-[#A60D26] disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C8102E]"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 dark:focus-visible:ring-offset-[#111522]"
           >
             <RefreshCw
               className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}

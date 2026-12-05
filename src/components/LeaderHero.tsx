@@ -66,29 +66,35 @@ export function LeaderHero({
   return (
     <section aria-label="Discipline Leader Summary" className="space-y-3 sm:space-y-4">
       {/* Editorial Hero Showcase */}
-      <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950 min-h-[156px] sm:min-h-[216px]">
+      <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-[#222a3f] bg-[#090b12] min-h-[156px] sm:min-h-[216px]">
+        {/* Top Broadcast Indigo-to-Cyan Accent Hairline */}
+        <div
+          aria-hidden="true"
+          className="absolute top-0 inset-x-0 h-[2px] z-20 bg-gradient-to-r from-indigo-500 via-cyan-400 to-indigo-500/70"
+        />
+
         {!imageFailed ? (
           <img
             src={HERO_IMAGE_PATH}
             alt="Championship badminton court with players competing over the net"
             referrerPolicy="no-referrer"
             onError={() => setImageFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
+            className="absolute inset-0 h-full w-full object-cover object-center opacity-70"
           />
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-950" />
+          <div className="absolute inset-0 bg-gradient-to-br from-[#0c101b] via-[#151b2c] to-[#090b12]" />
         )}
 
         {/* Measured Contrast Scrim */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/78 to-slate-950/40"
+          className="absolute inset-0 bg-gradient-to-r from-[#090b12]/94 via-[#0c101b]/82 to-[#111522]/45"
         />
 
         <div className="relative z-10 flex flex-col justify-between gap-4 sm:gap-6 p-4 sm:p-8 lg:flex-row lg:items-end">
           <div className="space-y-2 sm:space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs font-medium text-slate-300">
-              <span className="text-white">{modeTitle}</span>
+              <span className="text-cyan-300 font-semibold">{modeTitle}</span>
               <span aria-hidden="true">·</span>
               <span>{disciplineInfo.label}</span>
               <span aria-hidden="true">·</span>
@@ -178,7 +184,7 @@ export function LeaderHero({
               <button
                 type="button"
                 onClick={() => onInspectPlayer(leader)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-white hover:bg-slate-100 active:bg-slate-200 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-white hover:bg-indigo-50 active:bg-indigo-100 dark:bg-indigo-600 dark:text-white dark:hover:bg-indigo-500 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <span className="sm:hidden">Player Dossier</span>
                 <span className="hidden sm:inline">View Player Dossier</span>
@@ -190,9 +196,9 @@ export function LeaderHero({
       </div>
 
       {/* Full-width 2x2 (mobile) / 4-column (desktop) KPI Strip */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-        <div className="bg-white p-3.5 sm:p-5 min-w-0">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-px bg-slate-200 dark:bg-[#222a3f] border border-slate-200 dark:border-[#222a3f] rounded-xl overflow-hidden broadcast-panel">
+        <div className="bg-white dark:bg-[#111522] p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {mode === 'live'
               ? 'Active This Week'
               : mode === 'world'
@@ -200,71 +206,71 @@ export function LeaderHero({
                 : 'Qualified Top 8'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 dark:bg-[#1a2236] animate-pulse" />
           ) : mode === 'live' ? (
             <>
-              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {formatPoints(activePlayersCount)}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                 Across {activeTournamentsCount} graded events
               </p>
             </>
           ) : mode === 'world' ? (
             <>
-              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {formatPoints(totalRankedCount)}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                 Official {disciplineInfo.shortLabel} entries
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {summary?.qualifiedCount ?? 0} / 8
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                 Confirmed Finals spots
               </p>
             </>
           )}
         </div>
 
-        <div className="bg-white p-3.5 sm:p-5 min-w-0">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <div className="bg-white dark:bg-[#111522] p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {isPointsMode ? 'Top 10 Cutoff' : '2026 Title Leader'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 dark:bg-[#1a2236] animate-pulse" />
           ) : isPointsMode ? (
             <>
-              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {tenth ? formatPoints(tenth.points) : '—'}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                 {tenth ? `#${tenth.rank} ${tenth.name}` : 'Minimum Top 10 threshold'}
               </p>
             </>
           ) : mostTitlesLeader ? (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-50 truncate">
                 {mostTitlesLeader.name}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
                 {mostTitlesLeader.seasonTitles} titles · {mostTitlesLeader.seasonFinals} finals
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900">—</p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500">Season titles tally</p>
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-50">—</p>
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Season titles tally</p>
             </>
           )}
         </div>
 
-        <div className="bg-white p-3.5 sm:p-5 min-w-0">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <div className="bg-white dark:bg-[#111522] p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {mode === 'live'
               ? 'Biggest Live Climber'
               : mode === 'world'
@@ -272,48 +278,48 @@ export function LeaderHero({
                 : 'At Career-High Rank'}
           </p>
           {loading && !summary ? (
-            <div className="mt-2 h-6 sm:h-7 w-24 sm:w-32 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-24 sm:w-32 rounded bg-slate-100 dark:bg-[#1a2236] animate-pulse" />
           ) : isPointsMode && biggestClimber ? (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 truncate">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-50 truncate">
                 {biggestClimber.name}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
                 ▲ +{biggestClimber.rankChange} · Now #{biggestClimber.rank}
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
+              <p className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
                 {summary?.careerHighCount ?? 0}
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                 Competitors at career peak
               </p>
             </>
           )}
         </div>
 
-        <div className="bg-white p-3.5 sm:p-5 min-w-0">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+        <div className="bg-white dark:bg-[#111522] p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             Leading Nation (Top 50)
           </p>
           {loading && !leadingNation ? (
-            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 animate-pulse" />
+            <div className="mt-2 h-6 sm:h-7 w-20 sm:w-28 rounded bg-slate-100 dark:bg-[#1a2236] animate-pulse" />
           ) : leadingNation ? (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 flex items-center gap-2 min-w-0">
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-50 flex items-center gap-2 min-w-0">
                 <CountryFlag code={leadingNation.code} name={leadingNation.name} size="md" />
                 <span className="truncate">{leadingNation.name}</span>
               </p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 truncate">
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                 {leadingNation.count} in Top 50 ({leadingNation.code})
               </p>
             </>
           ) : (
             <>
-              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900">—</p>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500">Awaiting live table</p>
+              <p className="mt-1 sm:mt-1.5 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-50">—</p>
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Awaiting live table</p>
             </>
           )}
         </div>

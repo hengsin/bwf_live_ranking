@@ -752,14 +752,13 @@ export default function App() {
   }, [isMobile]);
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-slate-900">
+    <div className="min-h-screen text-slate-900 dark:text-slate-50">
       <Sidebar
         activeDiscipline={activeDiscipline}
         activeView={activeView}
         watchlistCount={watchlist.length}
         compareCount={currentCompareIds.length}
         lastUpdatedAt={currentData?.fetchedAt ?? null}
-        sources={currentData?.sources ?? []}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectDiscipline={handleSelectDiscipline}
@@ -793,7 +792,7 @@ export default function App() {
           {isMobile && activeView === 'rankings' && (
             <nav
               aria-label="Quick BWF discipline switcher"
-              className="grid grid-cols-5 gap-1 p-1 bg-white border border-slate-200 rounded-xl"
+              className="grid grid-cols-5 gap-1 p-1 bg-white dark:bg-[#111522] border border-slate-200 dark:border-[#222a3f] rounded-xl broadcast-panel"
             >
               {DISCIPLINES.map((disc) => {
                 const isSelected = activeDiscipline === disc.code;
@@ -803,10 +802,10 @@ export default function App() {
                     type="button"
                     onClick={() => handleSelectDiscipline(disc.code)}
                     aria-pressed={isSelected}
-                    className={`min-h-[40px] rounded-lg font-mono text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8102E] ${
+                    className={`min-h-[40px] rounded-lg font-mono text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
                       isSelected
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-600 active:bg-slate-100'
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500/25 dark:text-indigo-200 dark:ring-1 dark:ring-inset dark:ring-indigo-400/40 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 active:bg-[#eef2ff] dark:active:bg-[#1a2236]'
                     }`}
                   >
                     {disc.shortLabel}
@@ -922,7 +921,7 @@ export default function App() {
           }`}
         >
           <div className="flex justify-end">
-            <span className="font-mono text-xs text-slate-400 select-none">
+            <span className="font-mono text-xs text-slate-400 dark:text-slate-500 select-none">
               v{__APP_VERSION__}
             </span>
           </div>

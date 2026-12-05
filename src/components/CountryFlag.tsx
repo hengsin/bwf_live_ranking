@@ -60,7 +60,7 @@ function ChineseTaipeiOlympicFlag({
       role="img"
       aria-label={`${label} Olympic flag`}
       className={`${SVG_SIZE_CLASSES[size]} inline-block shrink-0 rounded-[2px] ${
-        onDark ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-900/15'
+        onDark ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-900/15 dark:ring-white/20'
       } ${className}`.trim()}
     >
       <title>{label}</title>
@@ -142,7 +142,7 @@ export function CountryFlag({
       <Globe
         aria-hidden="true"
         className={`${GLOBE_SIZE_CLASSES[size]} ${
-          onDark ? 'text-slate-300' : 'text-slate-400'
+          onDark ? 'text-slate-300' : 'text-slate-400 dark:text-slate-500'
         } shrink-0 ${className}`.trim()}
       />
     );
@@ -154,7 +154,7 @@ export function CountryFlag({
       aria-label={`${label} flag`}
       title={label}
       className={`fi fi-${iso} ${SIZE_CLASSES[size]} inline-block shrink-0 rounded-[2px] ${
-        onDark ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-900/10'
+        onDark ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-900/10 dark:ring-white/20'
       } ${className}`.trim()}
     />
   );
