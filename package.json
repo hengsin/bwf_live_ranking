@@ -2,7 +2,7 @@
   "name": "shuttlerank-bwf-live",
   "description": "Live Badminton World Federation (BWF) rankings dashboard across all five disciplines.",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {

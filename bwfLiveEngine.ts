@@ -393,7 +393,7 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
   if (
     /\bsuper\s*500\b|\bs500\b/.test(combined) ||
     /\beuropean\s+(badminton\s+)?championships\b/.test(combined) ||
-    /\b(indonesia\s+masters|thailand\s+open|malaysia\s+masters|hong\s+kong\s+open|korea\s+open|arctic\s+open|hylo\s+open|japan\s+masters|kumamoto\s+masters|australian\s+open)\b/.test(
+    /\b(indonesia\s+masters|thailand\s+open|malaysia\s+masters|hong\s+kong\s+open|korea\s+open|arctic\s+open|hylo\s+open|japan\s+masters|kumamoto\s+masters|australian\s+(badminton\s+)?open)\b/.test(
       combined,
     )
   ) {
@@ -403,7 +403,7 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
   // Super 300 & Pan Am Championships
   if (
     /\bsuper\s*300\b|\bs300\b/.test(combined) ||
-    /\bpan\s+am(erican)?\s+(badminton\s+)?championships\b/.test(combined) ||
+    /\bpan\s+am(erican)?\s+(individual\s+|badminton\s+)?championships\b/.test(combined) ||
     /\b(syed\s+modi|thailand\s+masters|german\s+open|orleans\s+masters|orléans\s+masters|swiss\s+open|taipei\s+open|chinese\s+taipei\s+open|us\s+open|u\.s\.\s+open|canada\s+open|macau\s+open|korea\s+masters|spain\s+masters|new\s+zealand\s+open)\b/.test(
       combined,
     )
@@ -2787,6 +2787,7 @@ export function buildPlayerLivePointsBreakdown(params: {
   matchedProgress?: PlayerTournamentProgress;
   matchedExpiring?: ExpiringResult;
   weekDisplay: string;
+  weekStart?: string;
   weekEnd: string;
 }): LivePointsBreakdown {
   const {
@@ -2797,6 +2798,7 @@ export function buildPlayerLivePointsBreakdown(params: {
     matchedProgress,
     matchedExpiring,
     weekDisplay,
+    weekStart,
     weekEnd,
   } = params;
 
@@ -2898,9 +2900,11 @@ export function buildPlayerLivePointsBreakdown(params: {
     }
   }
 
-  // Track which prior items were tagged as expiring so we always match the exact expiring event first
+  // Track which prior items expire this week (explicitly tagged, 52-week rolling window, or prior-year edition of current live event)
   const expiringItemNames = new Set(
-    prior.filter((t) => t.isExpiring).map((t) => t.tournament.toLowerCase()),
+    prior
+      .filter((t) => t.isExpiring || isPriorTournamentExpiringThisWeek(t, weekStart, matchedProgress))
+      .map((t) => t.tournament.toLowerCase()),
   );
 
   const officialTop: LiveBreakdownTournament[] = prior.slice(0, knownUsedCount).map((t) => ({
@@ -2913,15 +2917,19 @@ export function buildPlayerLivePointsBreakdown(params: {
     url: t.url,
   }));
 
-  const outsideItems: LiveBreakdownTournament[] = prior.slice(knownUsedCount).map((t) => ({
-    tournament: t.tournament,
-    date: t.date,
-    level: t.level,
-    round: t.round,
-    points: t.points,
-    status: 'outside-top10',
-    url: t.url,
-  }));
+  // Exclude already-expiring outside-Top-10 items so they cannot be promoted as #11 or double-counted
+  const outsideItems: LiveBreakdownTournament[] = prior
+    .slice(knownUsedCount)
+    .filter((t) => !expiringItemNames.has(t.tournament.toLowerCase()))
+    .map((t) => ({
+      tournament: t.tournament,
+      date: t.date,
+      level: t.level,
+      round: t.round,
+      points: t.points,
+      status: 'outside-top10',
+      url: t.url,
+    }));
 
   // Add honest reconciliation row for unshown Team / Grade 3 / late-prev-year events in Official Top 10
   const knownOfficialSum = officialTop.reduce((sum, item) => sum + item.points, 0);
@@ -3000,7 +3008,9 @@ export function buildPlayerLivePointsBreakdown(params: {
       });
     }
 
-    const eleventhFloor = floorData.eleventhBestFloor ?? 0;
+    const eleventhFloor = weekStart
+      ? inspectFloorExpiringForWeek(floorData, weekStart, matchedProgress).nonExpiringEleventhFloor
+      : (floorData.eleventhBestFloor ?? 0);
     if (matchedProgress && projection.earnedThisWeek > 0 && projection.earnedThisWeek >= eleventhFloor) {
       liveAddedItems.push({
         tournament: matchedProgress.tournamentName,
@@ -3199,6 +3209,212 @@ function sameTournamentName(a: string, b: string): boolean {
   const ka = clean(a);
   const kb = clean(b);
   return ka.length > 0 && kb.length > 0 && ka.some((w) => kb.includes(w));
+}
+
+function getIsoYearWeek(isoDate: string): { year: number; week: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (Number.isNaN(d.getTime())) return null;
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return { year: d.getUTCFullYear(), week };
+}
+
+function parsePriorTournamentYearWeek(
+  dateStr: string | null | undefined,
+): { year: number; week: number } | null {
+  if (!dateStr) return null;
+  const trimmed = dateStr.trim();
+  const bwfWeek = /^(\d{4})\s*\/\s*(\d{1,2})$/.exec(trimmed);
+  if (bwfWeek) {
+    return { year: Number(bwfWeek[1]), week: Number(bwfWeek[2]) };
+  }
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  if (isoMatch) {
+    return getIsoYearWeek(isoMatch[1]);
+  }
+  return null;
+}
+
+const SPONSOR_STOPWORDS = new Set([
+  'yonex',
+  'sunrise',
+  'victor',
+  'lining',
+  'felet',
+  'polytron',
+  'sathio',
+  'group',
+  'crowne',
+  'plaza',
+  'antica',
+  'sands',
+  'ltd',
+  'toyota',
+  'daihatsu',
+  'petronas',
+  'kff',
+  'kapal',
+  'api',
+  'perodua',
+  'aig',
+  'hosted',
+  'by',
+  'pong',
+  'bank',
+  'princess',
+  'sirivannavari',
+  'ciputra',
+  'hanoi',
+  'byd',
+  'totalenergies',
+  'hsbc',
+  'bwf',
+  'world',
+  'tour',
+  'presented',
+  'the',
+]);
+
+function normalizeCoreEventTitle(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b20\d{2}\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => {
+      if (!tok || tok.length < 2) return false;
+      if (SPONSOR_STOPWORDS.has(tok)) return false;
+      if (/^(i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv|xx|xxi|xxv|xxix|xxx)$/.test(tok)) {
+        return false;
+      }
+      return true;
+    })
+    .join(' ');
+}
+
+function isSameAnnualTournamentEdition(
+  priorTournamentName: string,
+  priorDate: string | null | undefined,
+  currentTournamentName: string,
+  currentYear: number,
+): boolean {
+  const priorCore = normalizeCoreEventTitle(priorTournamentName);
+  const currentCore = normalizeCoreEventTitle(currentTournamentName);
+  if (!priorCore || !currentCore || priorCore !== currentCore) return false;
+
+  const priorYw = parsePriorTournamentYearWeek(priorDate);
+  if (priorYw) {
+    return priorYw.year < currentYear;
+  }
+  const yearInName = /\b(20\d{2})\b/.exec(priorTournamentName);
+  if (yearInName) {
+    return Number(yearInName[1]) < currentYear;
+  }
+  return true;
+}
+
+export function isPriorTournamentExpiringThisWeek(
+  prior: ParsedPriorTournament,
+  weekStartIso: string | undefined,
+  matchedProgress?: PlayerTournamentProgress,
+): boolean {
+  if (prior.isExpiring) return true;
+  if (!weekStartIso) return false;
+
+  const curYw = getIsoYearWeek(weekStartIso);
+  if (!curYw) return false;
+
+  const priorYw = parsePriorTournamentYearWeek(prior.date);
+  // BWF Clause 2.2: 52-week rolling window — any result from same week (or earlier) in prior year expires
+  if (priorYw && (priorYw.year < curYw.year - 1 || (priorYw.year === curYw.year - 1 && priorYw.week <= curYw.week))) {
+    return true;
+  }
+
+  // Same annual tournament's previous-year edition cannot be counted alongside the new edition
+  if (
+    matchedProgress &&
+    isSameAnnualTournamentEdition(
+      prior.tournament,
+      prior.date,
+      matchedProgress.tournamentName,
+      curYw.year,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export interface FloorExpiryInfo {
+  expiringCounted: ParsedPriorTournament | null;
+  nonExpiringEleventhFloor: number;
+}
+
+export function inspectFloorExpiringForWeek(
+  floorData: PlayerFloorResult | null | undefined,
+  weekStartIso: string | undefined,
+  matchedProgress?: PlayerTournamentProgress,
+): FloorExpiryInfo {
+  if (!floorData || !weekStartIso || floorData.priorTournaments.length === 0) {
+    return {
+      expiringCounted: null,
+      nonExpiringEleventhFloor: floorData?.eleventhBestFloor ?? 0,
+    };
+  }
+
+  const hasExplicitCounted = floorData.priorTournaments.some((t) => t.isCounted === true);
+  const counted = hasExplicitCounted
+    ? floorData.priorTournaments.filter((t) => t.isCounted === true)
+    : floorData.priorTournaments.slice(0, 10);
+  const outside = hasExplicitCounted
+    ? floorData.priorTournaments.filter((t) => t.isCounted !== true)
+    : floorData.priorTournaments.slice(10);
+
+  const curYw = getIsoYearWeek(weekStartIso);
+  const expiringCountedList = counted.filter((t) =>
+    isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress),
+  );
+
+  // Prefer the exact previous-year edition of the active tournament if multiple somehow matched
+  let expiringCounted: ParsedPriorTournament | null = null;
+  if (expiringCountedList.length > 0) {
+    expiringCounted =
+      (matchedProgress && curYw
+        ? expiringCountedList.find((t) =>
+            isSameAnnualTournamentEdition(
+              t.tournament,
+              t.date,
+              matchedProgress.tournamentName,
+              curYw.year,
+            ),
+          )
+        : undefined) ??
+      [...expiringCountedList].sort((a, b) => b.points - a.points)[0] ??
+      null;
+  }
+
+  const remainingOutside = outside
+    .filter((t) => !isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress))
+    .sort((a, b) => b.points - a.points);
+
+  const nonExpiringEleventhFloor =
+    counted.length >= 10 && remainingOutside.length > 0
+      ? remainingOutside[0].points
+      : outside.length === 0
+        ? floorData.eleventhBestFloor
+        : 0;
+
+  return {
+    expiringCounted,
+    nonExpiringEleventhFloor,
+  };
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -3782,6 +3998,8 @@ export interface LiveProjectionInput {
   tournamentsCount?: number;
   exactTenthBest?: number | null;
   exactEleventhBest?: number | null;
+  floorData?: PlayerFloorResult | null;
+  weekStart?: string;
 }
 
 export interface LiveProjectionResult {
@@ -3891,9 +4109,17 @@ export function computeLiveProjectionForEntry(
 ): LiveProjectionResult {
   const matchedProgress = matchPlayerRecord(entry.name, disciplineProgress);
   const matchedExpiring = matchPlayerRecord(entry.name, disciplineExpiring);
+  const floorExpiry = inspectFloorExpiringForWeek(
+    entry.floorData,
+    entry.weekStart,
+    matchedProgress,
+  );
 
   const earnedThisWeek = matchedProgress?.earnedPoints ?? 0;
-  const rawExpiringPoints = matchedExpiring?.expiringPoints ?? 0;
+  const floorExpiringItem = floorExpiry.expiringCounted;
+  const rawExpiringPoints = floorExpiringItem
+    ? floorExpiringItem.points
+    : (matchedExpiring?.expiringPoints ?? 0);
 
   if (earnedThisWeek === 0 && rawExpiringPoints === 0) {
     return {
@@ -3920,15 +4146,21 @@ export function computeLiveProjectionForEntry(
       ? entry.exactTenthBest
       : Math.round((entry.points / 10) * 0.62);
 
+  const resolvedEleventh =
+    entry.floorData && entry.weekStart
+      ? floorExpiry.nonExpiringEleventhFloor
+      : entry.exactEleventhBest;
+
   const eleventhBestFloor = !hasEleventhTournament
     ? 0
-    : entry.exactEleventhBest !== undefined && entry.exactEleventhBest !== null
-      ? entry.exactEleventhBest
+    : resolvedEleventh !== undefined && resolvedEleventh !== null
+      ? resolvedEleventh
       : Math.round(tenthBestFloor * 0.8);
 
   // An expiring 52-week-ago tournament only drops off the Top 10 if it was actually inside the Top 10!
-  const expiringWasCounted =
-    rawExpiringPoints > 0 && (!hasFullTenTournaments || rawExpiringPoints >= tenthBestFloor);
+  const expiringWasCounted = floorExpiringItem
+    ? true
+    : rawExpiringPoints > 0 && (!hasFullTenTournaments || rawExpiringPoints >= tenthBestFloor);
   const expiringPoints = expiringWasCounted ? rawExpiringPoints : 0;
 
   let netDelta = 0;
@@ -3983,18 +4215,23 @@ export function computeLiveProjectionForEntry(
           resultUrl: matchedProgress.resultUrl,
           bwfResultsUrl: matchedProgress.bwfResultsUrl,
         }
-      : matchedExpiring && expiringPoints > 0
+      : (floorExpiringItem || matchedExpiring) && expiringPoints > 0
         ? {
             tournamentId: 'expiring-52w',
-            tournamentName: matchedExpiring.tournamentName,
-            gradeCode: 'G2L5',
+            tournamentName: floorExpiringItem?.tournament ?? matchedExpiring!.tournamentName,
+            gradeCode: floorExpiringItem?.gradeCode ?? 'G2L5',
             gradeLabel: '52-Week Expiry (Clause 2.2)',
-            roundLabel: matchedExpiring.lastYearFinish,
+            roundLabel: floorExpiringItem
+              ? `Defending ${floorExpiringItem.round}`
+              : matchedExpiring!.lastYearFinish,
             status: 'Eliminated',
             earnedPoints: 0,
             expiringPoints,
             netPointsDelta: netDelta,
-            resultUrl: matchedExpiring.resultUrl ?? 'https://en.wikipedia.org/wiki/2025_BWF_season',
+            resultUrl:
+              floorExpiringItem?.url ??
+              matchedExpiring?.resultUrl ??
+              'https://en.wikipedia.org/wiki/2025_BWF_season',
             bwfResultsUrl: BWF_V6_SPEC_URL,
           }
         : null,

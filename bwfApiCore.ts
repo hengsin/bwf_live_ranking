@@ -1982,7 +1982,8 @@ export function handleRankings(
 
         // Apply BWF Section 5.3.3.1 V6.0 live points projection
         const projectedPool: RankedEntry[] = basePool.map((entry) => {
-          const floorData = exactFloors.get(entry.id);
+          const floorData =
+            exactFloors.get(entry.id) ?? getExtranetPlayerFloor(discKey, entry.name) ?? null;
           const proj = computeLiveProjectionForEntry(
             {
               id: entry.id,
@@ -1993,6 +1994,8 @@ export function handleRankings(
               tournamentsCount: entry.tournamentsCount,
               exactTenthBest: floorData ? floorData.tenthBestFloor : null,
               exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
+              floorData,
+              weekStart: liveWeek.window.weekStart,
             },
             discProgress,
             discExpiring,
@@ -2779,6 +2782,8 @@ export function handlePlayerProfile(
             tournamentsCount: matchedEntry?.tournamentsCount,
             exactTenthBest: floorData ? floorData.tenthBestFloor : null,
             exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
+            floorData,
+            weekStart: liveWeek.window.weekStart,
           },
           discProgress,
           discExpiring,
@@ -2792,6 +2797,7 @@ export function handlePlayerProfile(
           matchedProgress,
           matchedExpiring,
           weekDisplay: liveWeek.window.weekDisplay,
+          weekStart: liveWeek.window.weekStart,
           weekEnd: liveWeek.window.weekEnd,
         });
 
