@@ -12,7 +12,7 @@ export default defineConfig(() => {
     base: './',
     define: {
       'import.meta.env.VITE_BUILD_TARGET': JSON.stringify('extension'),
-      __APP_VERSION__: JSON.stringify(pkg.version ?? '1.0.4'),
+      __APP_VERSION__: JSON.stringify(pkg.version ?? '1.0.5'),
     },
     plugins: [
       react(),
