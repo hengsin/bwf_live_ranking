@@ -123,7 +123,9 @@ export default function App() {
   const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
   const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
   const syncedBreakdownKeysRef = useRef<Set<string>>(new Set());
+  const inFlightBreakdownKeysRef = useRef<Set<string>>(new Set());
   const breakdownSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
+  const breakdownSyncPendingRef = useRef<Set<DisciplineCode>>(new Set());
 
   const syncClientExtranet = useCallback(async (): Promise<boolean> => {
     // Native Android & Chrome Extension run bwfLiveEngine directly inside Chromium/WebView,
@@ -154,6 +156,192 @@ export default function App() {
     return task;
   }, []);
 
+  const syncExtranetBreakdownsForEntries = useCallback(
+    async (
+      discipline: DisciplineCode,
+      entries: RankedEntry[],
+      options: { force?: boolean; allowSearchLookup?: boolean; notifyOnChunk?: boolean } = {},
+    ): Promise<boolean> => {
+      if (isCapacitorNativeContext() || isChromeExtensionContext() || entries.length === 0) {
+        return false;
+      }
+
+      const toFetch: Array<{
+        entry: RankedEntry;
+        key: string;
+        rawRow: Record<string, unknown> | null;
+      }> = [];
+      const seenKeys = new Set<string>();
+
+      for (const entry of entries) {
+        const key = `${discipline}:${entry.name.toLowerCase()}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        if (!options.force && syncedBreakdownKeysRef.current.has(key)) continue;
+        if (inFlightBreakdownKeysRef.current.has(key)) continue;
+        const rawRow = getCachedExtranetPlayerData(discipline, entry.name);
+        if (!rawRow && !options.allowSearchLookup) continue;
+        inFlightBreakdownKeysRef.current.add(key);
+        toFetch.push({ entry, key, rawRow });
+      }
+      if (toFetch.length === 0) return false;
+
+      let anySynced = false;
+      const pendingItems: Array<{
+        name: string;
+        officialPoints: number;
+        tournamentsCount: number | null;
+        tournaments: Array<{
+          tournament: string;
+          date: string | null;
+          round: string;
+          points: number;
+          counted: boolean | null;
+          url?: string;
+        }>;
+      }> = [];
+
+      const flushChunk = async () => {
+        if (pendingItems.length === 0) return;
+        const chunk = pendingItems.splice(0, pendingItems.length);
+        try {
+          const syncRes = await apiFetch('/api/rankings/extranet-breakdowns-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ discipline, items: chunk }),
+          });
+          if (syncRes.ok) {
+            anySynced = true;
+            if (options.notifyOnChunk !== false) {
+              setExtranetSyncVersion((v) => v + 1);
+            }
+          }
+        } catch {
+          // Non-fatal chunk sync failure
+        }
+      };
+
+      // Fetch official 52-week breakdowns (including players with <10 tournaments who can still have
+      // Clause 2.2 52-week expiries) in batches of 6 and stream-sync every 24 players.
+      for (let i = 0; i < toFetch.length; i += 6) {
+        const batch = toFetch.slice(i, i + 6);
+        const results = await Promise.all(
+          batch.map(async ({ entry, key, rawRow }) => {
+            try {
+              let resolvedRawRow = rawRow ?? getCachedExtranetPlayerData(discipline, entry.name);
+              if (!resolvedRawRow && options.allowSearchLookup) {
+                await fetchExtranetRankingsPage(discipline, {
+                  page: 1,
+                  pageKey: 10,
+                  searchKey: entry.name,
+                });
+                resolvedRawRow = getCachedExtranetPlayerData(discipline, entry.name);
+              }
+              if (!resolvedRawRow) return null;
+              const bd = await fetchExtranetRankingBreakdown(discipline, resolvedRawRow, {
+                name: entry.name,
+                officialPoints: entry.officialPoints ?? entry.points,
+                tournamentsCount: entry.tournamentsCount ?? null,
+              });
+              if (bd && bd.tournaments.length > 0) {
+                return { key, bd };
+              }
+            } catch {
+              // Individual breakdown failure is non-fatal
+            } finally {
+              inFlightBreakdownKeysRef.current.delete(key);
+            }
+            return null;
+          }),
+        );
+        for (const item of results) {
+          if (!item) continue;
+          syncedBreakdownKeysRef.current.add(item.key);
+          pendingItems.push({
+            name: item.bd.name,
+            officialPoints: item.bd.officialPoints,
+            tournamentsCount: item.bd.tournamentsCount,
+            tournaments: item.bd.tournaments,
+          });
+        }
+        if (pendingItems.length >= 24) {
+          await flushChunk();
+        }
+      }
+
+      await flushChunk();
+      return anySynced;
+    },
+    [],
+  );
+
+  const syncActiveExtranetBreakdowns = useCallback(
+    async (
+      discipline: DisciplineCode,
+      options: { force?: boolean } = {},
+    ): Promise<boolean> => {
+      if (isCapacitorNativeContext() || isChromeExtensionContext()) {
+        return false;
+      }
+      const existingInFlight = breakdownSyncInFlightRef.current.get(discipline);
+      if (existingInFlight) {
+        // Queue a follow-up pass once the current pass finishes so newly merged Stage 2
+        // or newly synced live-tournament players are never missed.
+        breakdownSyncPendingRef.current.add(discipline);
+        return existingInFlight;
+      }
+      const task = (async () => {
+        try {
+          const firstRes = await apiFetch(
+            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=1&pageSize=100`,
+          );
+          if (!firstRes.ok) return false;
+          const firstData = (await firstRes.json()) as RankingsResponse;
+          const activeEntries: RankedEntry[] = Array.isArray(firstData.entries)
+            ? [...firstData.entries]
+            : [];
+          const totalPages = Math.min(firstData.totalPages ?? 1, 6);
+          if (totalPages > 1) {
+            const extraPages = await Promise.all(
+              Array.from({ length: totalPages - 1 }, (_, idx) => idx + 2).map(async (p) => {
+                try {
+                  const res = await apiFetch(
+                    `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=${p}&pageSize=100`,
+                  );
+                  if (!res.ok) return [];
+                  const data = (await res.json()) as RankingsResponse;
+                  return Array.isArray(data.entries) ? data.entries : [];
+                } catch {
+                  return [];
+                }
+              }),
+            );
+            for (const pageItems of extraPages) {
+              activeEntries.push(...pageItems);
+            }
+          }
+          if (activeEntries.length === 0) return false;
+
+          return await syncExtranetBreakdownsForEntries(discipline, activeEntries, {
+            force: options.force,
+            notifyOnChunk: true,
+          });
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        breakdownSyncInFlightRef.current.delete(discipline);
+        if (breakdownSyncPendingRef.current.has(discipline)) {
+          breakdownSyncPendingRef.current.delete(discipline);
+          void syncActiveExtranetBreakdowns(discipline);
+        }
+      });
+      breakdownSyncInFlightRef.current.set(discipline, task);
+      return task;
+    },
+    [syncExtranetBreakdownsForEntries],
+  );
+
   const syncClientExtranetRankings = useCallback(
     async (
       discipline: DisciplineCode,
@@ -172,8 +360,10 @@ export default function App() {
       }
       const task = (async () => {
         try {
+          // Stage 1: Sync Top 500 immediately for fast first paint
           const payload = await fetchExtranetRankingsForDiscipline(discipline, {
             targetCount: 500,
+            startPage: 1,
           });
           if (!payload || payload.entries.length === 0) return false;
           const res = await apiFetch('/api/rankings/extranet-sync', {
@@ -181,11 +371,45 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          if (res.ok) {
-            syncedRankingDisciplinesRef.current.set(discipline, Date.now());
-            return true;
+          if (!res.ok) return false;
+
+          syncedRankingDisciplinesRef.current.set(discipline, Date.now());
+
+          // Stage 2: Progressively load remaining official BWF Extranet pages (ranks 501-2500+)
+          // in background chunks so lower-ranked climbers gaining points this week are re-ranked accurately.
+          if (payload.nextPage && payload.lastPage && payload.nextPage <= payload.lastPage) {
+            const initialNextPage = payload.nextPage;
+            const knownPageKey = payload.pageKey;
+            void (async () => {
+              let cursorPage: number | null = initialNextPage;
+              let safetyChunks = 0;
+              while (cursorPage !== null && safetyChunks < 4) {
+                safetyChunks += 1;
+                try {
+                  const chunk = await fetchExtranetRankingsForDiscipline(discipline, {
+                    targetCount: 1000,
+                    startPage: cursorPage,
+                    pageKey: knownPageKey,
+                  });
+                  if (!chunk || chunk.entries.length === 0) break;
+                  const mergeRes = await apiFetch('/api/rankings/extranet-sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...chunk, mode: 'merge' }),
+                  });
+                  if (mergeRes.ok) {
+                    setExtranetSyncVersion((v) => v + 1);
+                    void syncActiveExtranetBreakdowns(discipline);
+                  }
+                  cursorPage = chunk.nextPage ?? null;
+                } catch {
+                  break;
+                }
+              }
+            })();
           }
-          return false;
+
+          return true;
         } catch {
           return false;
         }
@@ -195,109 +419,7 @@ export default function App() {
       extranetRankingsSyncInFlightRef.current.set(discipline, task);
       return task;
     },
-    [],
-  );
-
-  const syncActiveExtranetBreakdowns = useCallback(
-    async (
-      discipline: DisciplineCode,
-      options: { force?: boolean } = {},
-    ): Promise<boolean> => {
-      if (isCapacitorNativeContext() || isChromeExtensionContext()) {
-        return false;
-      }
-      const existingInFlight = breakdownSyncInFlightRef.current.get(discipline);
-      if (existingInFlight) {
-        return existingInFlight;
-      }
-      const task = (async () => {
-        try {
-          const res = await apiFetch(
-            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=1&pageSize=100`,
-          );
-          if (!res.ok) return false;
-          const data = (await res.json()) as RankingsResponse;
-          const activeEntries = Array.isArray(data.entries) ? data.entries : [];
-          if (activeEntries.length === 0) return false;
-
-          const toFetch: Array<{
-            entry: RankedEntry;
-            key: string;
-            rawRow: Record<string, unknown>;
-          }> = [];
-          for (const entry of activeEntries) {
-            if (entry.tournamentsCount !== undefined && entry.tournamentsCount < 10) continue;
-            const key = `${discipline}:${entry.name.toLowerCase()}`;
-            if (!options.force && syncedBreakdownKeysRef.current.has(key)) continue;
-            const rawRow = getCachedExtranetPlayerData(discipline, entry.name);
-            if (!rawRow) continue;
-            toFetch.push({ entry, key, rawRow });
-          }
-          if (toFetch.length === 0) return false;
-
-          const items: Array<{
-            name: string;
-            officialPoints: number;
-            tournamentsCount: number | null;
-            tournaments: Array<{
-              tournament: string;
-              date: string | null;
-              round: string;
-              points: number;
-              counted: boolean | null;
-              url?: string;
-            }>;
-          }> = [];
-
-          // Fetch official 52-week breakdowns in batches of 5 directly from BWF Extranet
-          for (let i = 0; i < toFetch.length; i += 5) {
-            const batch = toFetch.slice(i, i + 5);
-            const results = await Promise.all(
-              batch.map(async ({ entry, key, rawRow }) => {
-                try {
-                  const bd = await fetchExtranetRankingBreakdown(discipline, rawRow, {
-                    name: entry.name,
-                    officialPoints: entry.officialPoints ?? entry.points,
-                    tournamentsCount: entry.tournamentsCount ?? null,
-                  });
-                  if (bd && bd.tournaments.length > 0) {
-                    return { key, bd };
-                  }
-                } catch {
-                  // Individual breakdown failure is non-fatal
-                }
-                return null;
-              }),
-            );
-            for (const item of results) {
-              if (!item) continue;
-              syncedBreakdownKeysRef.current.add(item.key);
-              items.push({
-                name: item.bd.name,
-                officialPoints: item.bd.officialPoints,
-                tournamentsCount: item.bd.tournamentsCount,
-                tournaments: item.bd.tournaments,
-              });
-            }
-          }
-
-          if (items.length === 0) return false;
-          const syncRes = await apiFetch('/api/rankings/extranet-breakdowns-sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ discipline, items }),
-          });
-          return syncRes.ok;
-        } catch {
-          return false;
-        }
-      })().finally(() => {
-        breakdownSyncInFlightRef.current.delete(discipline);
-      });
-      breakdownSyncInFlightRef.current.set(discipline, task);
-      return task;
-    },
-    [],
+    [syncActiveExtranetBreakdowns],
   );
 
   const fetchCurrentWeekTournaments = useCallback(async (forceRefresh = false) => {
@@ -460,6 +582,34 @@ export default function App() {
           }
         }
 
+        // In Live mode on Web, immediately resolve exact BWF Extranet 52-week breakdowns for
+        // visible search matches or visible active players on the current page so their live
+        // totals (including Clause 2.2 expiries for <10-event players) are accurate right in the
+        // ranking table without needing to open the player dossier first.
+        if (
+          paramsObj.mode === 'live' &&
+          typedPayload.entries.length > 0 &&
+          !isCapacitorNativeContext() &&
+          !isChromeExtensionContext()
+        ) {
+          const isTargetedSearch =
+            paramsObj.search.length >= 2 && typedPayload.entries.length <= 25;
+          const visibleCandidates = isTargetedSearch
+            ? typedPayload.entries.slice(0, 15)
+            : typedPayload.entries.filter(
+                (entry) =>
+                  (entry.earnedThisWeek ?? 0) > 0 ||
+                  (entry.expiringPoints ?? 0) > 0 ||
+                  Boolean(entry.liveActivity),
+              );
+          if (visibleCandidates.length > 0) {
+            void syncExtranetBreakdownsForEntries(paramsObj.discipline, visibleCandidates, {
+              allowSearchLookup: isTargetedSearch,
+              notifyOnChunk: true,
+            });
+          }
+        }
+
         // Sync saved watchlist entries against returned entries
         if (paramsObj.mode === 'world' || paramsObj.mode === 'live') {
           const allKnown = [...typedPayload.topEntries, ...typedPayload.entries];
@@ -492,7 +642,7 @@ export default function App() {
         }
       }
     },
-    [],
+    [syncExtranetBreakdownsForEntries],
   );
 
   useEffect(() => {

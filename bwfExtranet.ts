@@ -703,6 +703,9 @@ export interface ExtranetRankingsSyncPayload {
   asOfDate: string | null;
   fetchedAt: string;
   mode?: 'replace' | 'merge';
+  pageKey?: number;
+  lastPage?: number;
+  nextPage?: number | null;
   entries: ExtranetRankingEntry[];
 }
 
@@ -1385,21 +1388,27 @@ export async function fetchExtranetRankingsForDiscipline(
   options: {
     targetCount?: number;
     startPage?: number;
+    pageKey?: number;
     signal?: AbortSignal;
   } = {},
 ): Promise<ExtranetRankingsSyncPayload | null> {
-  const targetCount = Math.max(50, Math.min(1000, Math.floor(options.targetCount ?? 500)));
+  const targetCount = Math.max(50, Math.min(4000, Math.floor(options.targetCount ?? 500)));
   const startPage = Math.max(1, Math.floor(options.startPage ?? 1));
 
-  // Try largest BWF pageKey first (100 -> 50 -> 25 -> 10) for minimal round-trips
+  // Try caller-supplied pageKey first (e.g. Stage 2 continuation), otherwise probe 100 -> 50 -> 25 -> 10
+  const candidateKeys =
+    options.pageKey && options.pageKey >= 10
+      ? [options.pageKey, 100, 50, 25, 10].filter((v, idx, arr) => arr.indexOf(v) === idx)
+      : [100, 50, 25, 10];
+
   let firstPage: ExtranetRankingsPageResult | null = null;
-  let activePageKey = 100;
-  for (const candidateKey of [100, 50, 25, 10]) {
+  let activePageKey = candidateKeys[0];
+  for (const candidateKey of candidateKeys) {
     try {
       const attempt = await fetchExtranetRankingsPage(discipline, {
         page: startPage,
         pageKey: candidateKey,
-        drawCount: 1,
+        drawCount: startPage,
         signal: options.signal,
       });
       if (attempt && attempt.entries.length > 0) {
@@ -1418,7 +1427,7 @@ export async function fetchExtranetRankingsForDiscipline(
 
   const effectivePerPage = Math.max(firstPage.entries.length, 1);
   const desiredPages = Math.ceil(targetCount / effectivePerPage);
-  const maxPagesCap = effectivePerPage >= 50 ? 10 : effectivePerPage >= 25 ? 20 : 30;
+  const maxPagesCap = effectivePerPage >= 50 ? 60 : effectivePerPage >= 25 ? 100 : 120;
   const lastTargetPage = Math.min(
     firstPage.lastPage,
     startPage + Math.min(desiredPages, maxPagesCap) - 1,
@@ -1436,10 +1445,13 @@ export async function fetchExtranetRankingsForDiscipline(
     remainingPages.push(p);
   }
 
-  // Fetch remaining pages in small batches of 3 to stay fast and polite
-  for (let i = 0; i < remainingPages.length; i += 3) {
+  let reachedEnd = firstPage.entries.length < activePageKey && startPage >= firstPage.lastPage;
+  let lastFetchedPage = startPage;
+
+  // Fetch remaining pages in polite batches of 4
+  for (let i = 0; i < remainingPages.length; i += 4) {
     if (options.signal?.aborted) break;
-    const batch = remainingPages.slice(i, i + 3);
+    const batch = remainingPages.slice(i, i + 4);
     const results = await Promise.all(
       batch.map((p) =>
         fetchExtranetRankingsPage(discipline, {
@@ -1452,11 +1464,16 @@ export async function fetchExtranetRankingsForDiscipline(
     );
     let addedAny = false;
     let reachedShortPage = false;
-    for (const pageRes of results) {
-      if (!pageRes || pageRes.entries.length === 0) {
+    for (let idx = 0; idx < results.length; idx++) {
+      const pageRes = results[idx];
+      if (!pageRes) {
+        continue;
+      }
+      if (pageRes.entries.length === 0) {
         reachedShortPage = true;
         continue;
       }
+      lastFetchedPage = Math.max(lastFetchedPage, batch[idx]);
       if (pageRes.entries.length < effectivePerPage) {
         reachedShortPage = true;
       }
@@ -1465,10 +1482,16 @@ export async function fetchExtranetRankingsForDiscipline(
         addedAny = true;
       }
     }
-    if (!addedAny || reachedShortPage) break;
+    if (!addedAny || reachedShortPage) {
+      reachedEnd = true;
+      break;
+    }
   }
 
   const entries = Array.from(byKey.values()).sort((a, b) => a.rank - b.rank);
+  const nextPage =
+    !reachedEnd && lastFetchedPage < firstPage.lastPage ? lastFetchedPage + 1 : null;
+
   return {
     discipline,
     totalCount: Math.max(firstPage.totalCount, entries.length),
@@ -1476,6 +1499,9 @@ export async function fetchExtranetRankingsForDiscipline(
     asOfDate: firstPage.asOfDate,
     fetchedAt: new Date().toISOString(),
     mode: startPage === 1 ? 'replace' : 'merge',
+    pageKey: activePageKey,
+    lastPage: firstPage.lastPage,
+    nextPage,
     entries,
   };
 }

@@ -4117,9 +4117,17 @@ export function computeLiveProjectionForEntry(
 
   const earnedThisWeek = matchedProgress?.earnedPoints ?? 0;
   const floorExpiringItem = floorExpiry.expiringCounted;
+  const hasAuthoritativeExtranetFloor =
+    Boolean(entry.floorData) &&
+    entry.floorData!.priorTournaments.length > 0 &&
+    entry.floorData!.priorTournaments.some((t) => t.isCounted === true) &&
+    entry.floorData!.solverPartition?.unshownCount === 0 &&
+    Boolean(entry.weekStart);
   const rawExpiringPoints = floorExpiringItem
     ? floorExpiringItem.points
-    : (matchedExpiring?.expiringPoints ?? 0);
+    : hasAuthoritativeExtranetFloor
+      ? 0
+      : (matchedExpiring?.expiringPoints ?? 0);
 
   if (earnedThisWeek === 0 && rawExpiringPoints === 0) {
     return {
@@ -4160,7 +4168,9 @@ export function computeLiveProjectionForEntry(
   // An expiring 52-week-ago tournament only drops off the Top 10 if it was actually inside the Top 10!
   const expiringWasCounted = floorExpiringItem
     ? true
-    : rawExpiringPoints > 0 && (!hasFullTenTournaments || rawExpiringPoints >= tenthBestFloor);
+    : rawExpiringPoints > 0 &&
+      rawExpiringPoints <= entry.points &&
+      (!hasFullTenTournaments || rawExpiringPoints >= tenthBestFloor);
   const expiringPoints = expiringWasCounted ? rawExpiringPoints : 0;
 
   let netDelta = 0;

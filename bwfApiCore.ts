@@ -27,6 +27,7 @@ import type {
 } from './bwfLiveEngine.ts';
 import {
   fetchExtranetRankingsForDiscipline,
+  getCachedExtranetPlayerData,
   isChromiumClientRuntime,
 } from './bwfExtranet.ts';
 import type {
@@ -385,8 +386,8 @@ export function ingestExtranetRankingsPayload(
   if (raw.entries.length === 0) {
     return { accepted: false, reason: 'Entries array cannot be empty.' };
   }
-  if (raw.entries.length > 2000) {
-    return { accepted: false, reason: 'Entries array exceeds maximum batch size (2000).' };
+  if (raw.entries.length > 5000) {
+    return { accepted: false, reason: 'Entries array exceeds maximum batch size (5000).' };
   }
 
   const sanitized: ExtranetRankingEntry[] = [];
@@ -482,7 +483,8 @@ async function loadExtranetRankings(
   if (inFlight) return inFlight;
 
   const task = fetchExtranetRankingsForDiscipline(discipline as ExtranetDisciplineCode, {
-    targetCount: 500,
+    targetCount: 3000,
+    startPage: 1,
   })
     .then((payload) => {
       if (payload && payload.entries.length > 0) {
@@ -555,10 +557,11 @@ function mergeExtranetAndPrimaryEntries(
 
   // Merge BadmintonPeople Top-100 profileSlug & exact 52-week tournamentsCount onto Extranet entries
   const bpEnriched = enrichEntriesWithMetadata(bpEntries, wikiEntries, raceEntries);
+  const bpIndex = buildEntryLookupIndex(bpEnriched);
   const matchedBpKeys = new Set<string>();
 
   const merged = extranetRanked.map((entry) => {
-    const bpMatch = findMatchingEntry(entry.name, bpEnriched);
+    const bpMatch = bpIndex.find(entry.name);
     if (!bpMatch) return entry;
     matchedBpKeys.add(normalizeNameKey(bpMatch.name));
     return {
@@ -574,11 +577,12 @@ function mergeExtranetAndPrimaryEntries(
 
   // Preserve any Top-100 BadmintonPeople player not yet present in a partial Extranet sync
   const coveredRanks = new Set(merged.map((e) => e.rank));
+  const mergedIndex = buildEntryLookupIndex(merged);
   for (const bp of bpEnriched) {
     if (
       !coveredRanks.has(bp.rank) &&
       !matchedBpKeys.has(normalizeNameKey(bp.name)) &&
-      !findMatchingEntry(bp.name, merged)
+      !mergedIndex.find(bp.name)
     ) {
       merged.push(bp);
     }
@@ -612,23 +616,72 @@ function decodeHtmlEntities(str: string): string {
     .trim();
 }
 
+function entryNameTokensKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .sort()
+    .join(' ');
+}
+
+interface EntryLookupIndex {
+  find: (targetName: string) => RankedEntry | undefined;
+}
+
+function buildEntryLookupIndex(list: RankedEntry[]): EntryLookupIndex {
+  const byExact = new Map<string, RankedEntry>();
+  const byTokens = new Map<string, RankedEntry>();
+  const byDoublesPart = new Map<string, RankedEntry>();
+
+  for (const e of list) {
+    const exact = normalizeNameKey(e.name);
+    if (exact && !byExact.has(exact)) byExact.set(exact, e);
+    const tokens = entryNameTokensKey(e.name);
+    if (tokens && !byTokens.has(tokens)) byTokens.set(tokens, e);
+    const parts = e.name.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
+    if (parts.length === 2) {
+      for (const p of parts) {
+        if (p.length >= 6 && !byDoublesPart.has(p)) {
+          byDoublesPart.set(p, e);
+        }
+      }
+    }
+  }
+
+  return {
+    find(targetName: string): RankedEntry | undefined {
+      const exactKey = normalizeNameKey(targetName);
+      const exact = byExact.get(exactKey);
+      if (exact) return exact;
+
+      const tokenKey = entryNameTokensKey(targetName);
+      const byTok = byTokens.get(tokenKey);
+      if (byTok) return byTok;
+
+      const targetParts = targetName.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
+      if (targetParts.length === 2) {
+        for (const tp of targetParts) {
+          if (tp.length >= 6) {
+            const matched = byDoublesPart.get(tp);
+            if (matched) return matched;
+          }
+        }
+      }
+      return undefined;
+    },
+  };
+}
+
 function findMatchingEntry(targetName: string, list: RankedEntry[]): RankedEntry | undefined {
   const exactKey = normalizeNameKey(targetName);
   const exact = list.find((e) => normalizeNameKey(e.name) === exactKey);
   if (exact) return exact;
 
   // Handle inverted order (e.g., "Se Young AN" vs "An Se-young", "Weikeng LIANG" vs "Liang Weikeng")
-  const tokensOf = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length >= 2)
-      .sort()
-      .join(' ');
-
-  const targetSorted = tokensOf(targetName);
-  const byTokens = list.find((e) => tokensOf(e.name) === targetSorted);
+  const targetSorted = entryNameTokensKey(targetName);
+  const byTokens = list.find((e) => entryNameTokensKey(e.name) === targetSorted);
   if (byTokens) return byTokens;
 
   // Fallback for doubles pairs with spelling variants (e.g. Izzudin vs Izzuddin)
@@ -890,6 +943,55 @@ async function fetchBadonaviBucket(
 
   badonaviBucketInFlight.set(key, promise);
   return promise;
+}
+
+async function loadGentleBadonaviBaseBuckets(
+  discipline: string,
+  bucket0: BadonaviBucket,
+  forceRefresh: boolean,
+  maxBuckets = 5,
+): Promise<{ entries: RankedEntry[]; multiPageHealthy: boolean; completeCatalog: boolean }> {
+  const totalBucketsAvailable = Math.floor(bucket0.maxOffset / BUCKET_SIZE);
+  const maxLiveBucket = Math.min(maxBuckets - 1, totalBucketsAvailable);
+  if (maxLiveBucket <= 0) {
+    return {
+      entries: bucket0.entries,
+      multiPageHealthy: true,
+      completeCatalog: totalBucketsAvailable === 0,
+    };
+  }
+
+  const extraBuckets: BadonaviBucket[] = [];
+  let bucketFailures = 0;
+  for (let b = 1; b <= maxLiveBucket; b += 2) {
+    const batch = [b, b + 1].filter((idx) => idx <= maxLiveBucket);
+    const settled = await Promise.allSettled(
+      batch.map((idx) => fetchBadonaviBucket(discipline, idx, forceRefresh)),
+    );
+    for (const item of settled) {
+      if (item.status === 'fulfilled') {
+        extraBuckets.push(item.value);
+      } else {
+        bucketFailures += 1;
+      }
+    }
+  }
+
+  if (extraBuckets.length === 0 && bucketFailures > 0) {
+    badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
+    return {
+      entries: bucket0.entries,
+      multiPageHealthy: false,
+      completeCatalog: false,
+    };
+  }
+
+  extraBuckets.sort((a, b) => a.bucketIndex - b.bucketIndex);
+  return {
+    entries: [...bucket0.entries, ...extraBuckets.flatMap((b) => b.entries)],
+    multiPageHealthy: true,
+    completeCatalog: bucketFailures === 0 && maxLiveBucket >= totalBucketsAvailable,
+  };
 }
 
 // ============================================================================
@@ -1830,10 +1932,18 @@ export function handleRankings(
         let basePool: RankedEntry[] = [];
         let maxOffset = 0;
         let badonaviMultiPageHealthy = false;
+        let badonaviComplete = false;
         const badonaviAllowed = Date.now() >= badonaviCooldownUntil;
 
+        const extranetComplete = Boolean(
+          extranetRankings &&
+            extranetEntries.length >= 500 &&
+            extranetEntries.length >= Math.min(extranetRankings.totalCount, 3000) - 25,
+        );
+
         if (extranetEntries.length > 0 || bpEntries.length > 0) {
-          // Primary reliable baseline: Official BWF Extranet (Top 500+) merged with BadmintonPeople Top 100 profile slugs
+          // Primary reliable baseline: Official BWF Extranet (Top 500 -> full 2,200+ via Stage 2 sync)
+          // merged with BadmintonPeople Top 100 profile slugs.
           basePool = mergeExtranetAndPrimaryEntries(
             discipline,
             bpEntries,
@@ -1842,95 +1952,75 @@ export function handleRankings(
             raceEntries,
           );
 
-          // If Badonavi is also reachable, merge weekly pointsDelta and extend beyond synced pool if deeper
+          // If Badonavi is reachable, gently attach weekly pointsDelta (and extend to Top 250 only if Extranet hasn't synced yet).
+          // Avoid firing dozens of concurrent requests to Badonavi so it is never rate-limited.
           if (badonaviAllowed && bucket0Result && bucket0Result.entries.length > 0) {
             maxOffset = bucket0Result.maxOffset;
-            const LIVE_POOL_BUCKETS = 5;
-            const maxLiveBucket = Math.min(
-              LIVE_POOL_BUCKETS - 1,
-              Math.floor(bucket0Result.maxOffset / BUCKET_SIZE),
-            );
-            const extraBuckets: BadonaviBucket[] = [];
-            let bucketFailures = 0;
-            for (let b = 1; b <= maxLiveBucket; b += 2) {
-              const batch = [b, b + 1].filter((idx) => idx <= maxLiveBucket);
-              const settled = await Promise.allSettled(
-                batch.map((idx) => fetchBadonaviBucket(discipline, idx, forceRefresh)),
+            let allBadonavi: RankedEntry[] = bucket0Result.entries;
+            if (extranetEntries.length < 250) {
+              const catalog = await loadGentleBadonaviBaseBuckets(
+                discipline,
+                bucket0Result,
+                forceRefresh,
+                5,
               );
-              for (const item of settled) {
-                if (item.status === 'fulfilled') {
-                  extraBuckets.push(item.value);
-                } else {
-                  bucketFailures += 1;
-                }
-              }
-            }
-            if (maxLiveBucket > 0 && extraBuckets.length === 0 && bucketFailures > 0) {
-              badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
-              badonaviMultiPageHealthy = false;
+              badonaviMultiPageHealthy = catalog.multiPageHealthy;
+              badonaviComplete = catalog.completeCatalog;
+              allBadonavi = catalog.entries;
             } else {
-              badonaviMultiPageHealthy = maxLiveBucket === 0 || extraBuckets.length > 0;
+              badonaviMultiPageHealthy = true;
             }
 
-            const allBadonavi = [
-              ...bucket0Result.entries,
-              ...extraBuckets.flatMap((b) => b.entries),
-            ];
+            const badonaviIndex = buildEntryLookupIndex(allBadonavi);
             basePool = basePool.map((e) => {
-              const bm = findMatchingEntry(e.name, allBadonavi);
+              const bm = badonaviIndex.find(e.name);
               return bm ? { ...e, pointsDelta: bm.pointsDelta } : e;
             });
 
-            const maxExistingRank = basePool.reduce((m, e) => Math.max(m, e.rank), 0);
-            const beyondPool = enrichEntriesWithMetadata(
-              allBadonavi.filter(
-                (e) =>
-                  e.rank > maxExistingRank &&
-                  e.points > 0 &&
-                  !findMatchingEntry(e.name, basePool),
-              ),
-              wikiEntries,
-              raceEntries,
-            );
-            basePool.push(...beyondPool);
-          }
-        } else if (badonaviAllowed && bucket0Result && bucket0Result.entries.length > 0) {
-          maxOffset = bucket0Result.maxOffset;
-          const LIVE_POOL_BUCKETS = 5;
-          const maxLiveBucket = Math.min(
-            LIVE_POOL_BUCKETS - 1,
-            Math.floor(bucket0Result.maxOffset / BUCKET_SIZE),
-          );
-          const extraBuckets: BadonaviBucket[] = [];
-          let bucketFailures = 0;
-          for (let b = 1; b <= maxLiveBucket; b += 2) {
-            const batch = [b, b + 1].filter((idx) => idx <= maxLiveBucket);
-            const settled = await Promise.allSettled(
-              batch.map((idx) => fetchBadonaviBucket(discipline, idx, forceRefresh)),
-            );
-            for (const item of settled) {
-              if (item.status === 'fulfilled') {
-                extraBuckets.push(item.value);
-              } else {
-                bucketFailures += 1;
+            if (extranetEntries.length < 250) {
+              const existingIndex = buildEntryLookupIndex(basePool);
+              const seenExtraKeys = new Set<string>();
+              const beyondRaw: RankedEntry[] = [];
+              for (const e of allBadonavi) {
+                if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress)) continue;
+                if (existingIndex.find(e.name)) continue;
+                const dedupKey = normalizeNameKey(e.name);
+                if (seenExtraKeys.has(dedupKey)) continue;
+                seenExtraKeys.add(dedupKey);
+                beyondRaw.push(e);
+              }
+              if (beyondRaw.length > 0) {
+                basePool.push(...enrichEntriesWithMetadata(beyondRaw, wikiEntries, raceEntries));
               }
             }
           }
-          if (maxLiveBucket > 0 && extraBuckets.length === 0 && bucketFailures > 0) {
-            badonaviCooldownUntil = Date.now() + 5 * 60 * 1000;
-            badonaviMultiPageHealthy = false;
-          } else {
-            badonaviMultiPageHealthy = maxLiveBucket === 0 || extraBuckets.length > 0;
-          }
+        } else if (badonaviAllowed && bucket0Result && bucket0Result.entries.length > 0) {
+          maxOffset = bucket0Result.maxOffset;
+          const catalog = await loadGentleBadonaviBaseBuckets(
+            discipline,
+            bucket0Result,
+            forceRefresh,
+            5,
+          );
+          badonaviMultiPageHealthy = catalog.multiPageHealthy;
+          badonaviComplete = catalog.completeCatalog;
 
-          basePool = [...enrichEntriesWithMetadata(bucket0Result.entries, wikiEntries, raceEntries)];
-          for (const b of extraBuckets) {
-            basePool.push(...enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries));
+          const seenKeys = new Set<string>();
+          const dedupedRaw: RankedEntry[] = [];
+          for (const e of catalog.entries) {
+            if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress)) continue;
+            const dedupKey = normalizeNameKey(e.name);
+            if (seenKeys.has(dedupKey)) continue;
+            seenKeys.add(dedupKey);
+            dedupedRaw.push(e);
           }
+          basePool = enrichEntriesWithMetadata(dedupedRaw, wikiEntries, raceEntries);
         } else {
           // Last-resort official Top-20 Wikipedia baseline (never fabricate 0-point entries)
           basePool = enrichEntriesWithMetadata(wikiEntries, wikiEntries, raceEntries);
         }
+
+        const loadedCompleteCatalog = extranetComplete || badonaviComplete;
 
         const bucket0 = bucket0Result ?? {
           discipline,
@@ -1953,10 +2043,16 @@ export function handleRankings(
           const matchedExpiringAll = matchAllPlayerRecords(entry.name, discExpiring);
           const hasExpiring = matchedExpiringAll.length > 0;
           if (!hasProgress && !hasExpiring) continue;
-          if (entry.tournamentsCount !== undefined && entry.tournamentsCount < 10) continue;
 
+          // Players with < 10 counted tournaments can still have 52-week expiring tournaments (Clause 2.2),
+          // so never skip them when official BWF Extranet breakdown data is cached or directly fetchable.
           const hasExtranetFloor = Boolean(getExtranetPlayerFloor(discKey, entry.name));
-          if (!hasExtranetFloor && !entry.profileSlug && !isChromiumClientRuntime()) continue;
+          const hasChromiumRawRow =
+            isChromiumClientRuntime() && Boolean(getCachedExtranetPlayerData(discKey, entry.name));
+          const isUnderTen = entry.tournamentsCount !== undefined && entry.tournamentsCount < 10;
+          if (!hasExtranetFloor && !hasChromiumRawRow && (!entry.profileSlug || isUnderTen)) {
+            continue;
+          }
 
           const matchedPrevActive = matchAllPlayerRecords(entry.name, discPrevYearActive);
           const extraPriorScores = [
@@ -2014,15 +2110,58 @@ export function handleRankings(
           };
         });
 
+        // If we do not have the full ranking catalog (e.g. Badonavi temporarily offline),
+        // track the contiguous official rank prefix so sparse search-merged entries below the gap
+        // aren't falsely assigned liveRank = 501 when their live points remain below the gap.
+        let contiguousEndRank = Number.POSITIVE_INFINITY;
+        let contiguousMinPoints = 0;
+        if (!loadedCompleteCatalog && projectedPool.length > 0) {
+          const byOfficial = [...projectedPool].sort(
+            (a, b) => (a.officialRank ?? a.rank) - (b.officialRank ?? b.rank),
+          );
+          let lastRank = 0;
+          let minPts = Number.POSITIVE_INFINITY;
+          for (const item of byOfficial) {
+            const offRank = item.officialRank ?? item.rank;
+            if (lastRank > 0 && offRank - lastRank > 50) {
+              contiguousEndRank = lastRank;
+              contiguousMinPoints = Number.isFinite(minPts) ? minPts : 0;
+              break;
+            }
+            lastRank = offRank;
+            if (item.points < minPts) minPts = item.points;
+          }
+        }
+
         // Re-rank by projected points descending (Clause 6.1 & 6.2 tie-breaker: preserve official rank)
         projectedPool.sort((a, b) => {
           if (b.points !== a.points) return b.points - a.points;
           return (a.officialRank ?? a.rank) - (b.officialRank ?? b.rank);
         });
 
+        let prevLiveRank = 1;
+        let prevPoints = -1;
         const rerankedPool: RankedEntry[] = projectedPool.map((entry, idx) => {
-          const liveRank = idx + 1;
           const offRank = entry.officialRank ?? entry.rank;
+          const isBelowPartialGap =
+            !loadedCompleteCatalog &&
+            offRank > contiguousEndRank &&
+            entry.points < contiguousMinPoints;
+
+          let liveRank: number;
+          if (isBelowPartialGap) {
+            liveRank = offRank;
+          } else if (idx > 0 && entry.points === prevPoints) {
+            liveRank = prevLiveRank;
+          } else {
+            liveRank = idx + 1;
+          }
+
+          if (!isBelowPartialGap) {
+            prevLiveRank = liveRank;
+            prevPoints = entry.points;
+          }
+
           return {
             ...entry,
             rank: liveRank,
@@ -2038,10 +2177,12 @@ export function handleRankings(
         const hasBadonaviCatalog = Boolean(
           badonaviMultiPageHealthy && bucket0Result && bucket0Result.entries.length > 0,
         );
-        const estimatedTotal = hasBadonaviCatalog
-          ? (exactTotalByDiscipline.get(discipline) ??
-            Math.max(bucket0.maxOffset + BUCKET_SIZE, rerankedPool.length))
-          : rerankedPool.length;
+        const estimatedTotal = loadedCompleteCatalog
+          ? rerankedPool.length
+          : hasBadonaviCatalog
+            ? (exactTotalByDiscipline.get(discipline) ??
+              Math.max(bucket0.maxOffset + BUCKET_SIZE, rerankedPool.length))
+            : rerankedPool.length;
 
         const isDefaultLiveOrder =
           sortBy === 'rank' && sortDir === 'asc' && !search && country === 'ALL' && !onlyActive;
@@ -2056,10 +2197,10 @@ export function handleRankings(
           const startIdx = (safePage - 1) * pageSize;
           const endIdx = startIdx + pageSize;
 
-          if (endIdx <= rerankedPool.length || !hasBadonaviCatalog) {
+          if (endIdx <= rerankedPool.length || !hasBadonaviCatalog || loadedCompleteCatalog) {
             pageEntries = rerankedPool.slice(startIdx, endIdx);
           } else {
-            // Seamlessly extend pagination beyond the live re-ranked pool across Badonavi when reachable
+            // Fallback when partial Badonavi catalog failed: fetch deeper buckets and avoid duplicates
             const firstBucket = Math.floor(startIdx / BUCKET_SIZE);
             const lastBucket = Math.floor((endIdx - 1) / BUCKET_SIZE);
             const bucketsToFetch: number[] = [];
@@ -2092,10 +2233,14 @@ export function handleRankings(
               totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
               safePage = Math.min(pageParam, totalPages);
 
+              const rerankedIndex = buildEntryLookupIndex(rerankedPool);
+              const poolFloorPoints =
+                rerankedPool.length > 0 ? rerankedPool[rerankedPool.length - 1].points : 0;
               const combined: RankedEntry[] = [];
               for (const b of validBuckets) {
                 const enriched = enrichEntriesWithMetadata(b.entries, wikiEntries, raceEntries);
                 for (const entry of enriched) {
+                  if (rerankedIndex.find(entry.name)) continue;
                   const proj = computeLiveProjectionForEntry(
                     {
                       id: entry.id,
@@ -2107,8 +2252,18 @@ export function handleRankings(
                     discProgress,
                     discExpiring,
                   );
+                  let computedRank = entry.rank;
+                  let computedChange = 0;
+                  if (proj.projectedPoints > poolFloorPoints && rerankedPool.length > 0) {
+                    const higherCount = rerankedPool.filter(
+                      (r) => r.points > proj.projectedPoints,
+                    ).length;
+                    computedRank = higherCount + 1;
+                    computedChange = entry.rank - computedRank;
+                  }
                   combined.push({
                     ...entry,
+                    rank: computedRank,
                     officialRank: proj.officialRank,
                     officialPoints: proj.officialPoints,
                     points: proj.projectedPoints,
@@ -2118,7 +2273,7 @@ export function handleRankings(
                     projectedDelta: proj.projectedDelta,
                     liveActivity: proj.liveActivity,
                     previousRank: entry.rank,
-                    rankChange: 0,
+                    rankChange: computedChange,
                   });
                 }
               }
@@ -3024,8 +3179,8 @@ export async function handleExtranetBreakdownsSync(
       res.status(400).json({ error: 'Missing breakdown items array.' });
       return;
     }
-    if (body.items.length > 100) {
-      res.status(400).json({ error: 'Too many breakdown items in single batch (max 100).' });
+    if (body.items.length > 500) {
+      res.status(400).json({ error: 'Too many breakdown items in single batch (max 500).' });
       return;
     }
 

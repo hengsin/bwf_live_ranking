@@ -51,7 +51,7 @@ export async function createExpressApp(options: StartServerOptions = {}): Promis
   const distPath = options.distPath ?? resolveDefaultDistPath();
 
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   // GET /api/tournaments/current-week?refresh=false
   app.get('/api/tournaments/current-week', async (req: Request, res: Response) => {
