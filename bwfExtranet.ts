@@ -1248,7 +1248,7 @@ export function parseExtranetRankingTableResponse(
       if (row) {
         parsed.push(row);
         const rec = asRecord(rawRow);
-        if (rec) cacheExtranetPlayerData(discipline, row.name, rec);
+        if (rec) cacheExtranetPlayerData(discipline, row.name, rec, row.countryCode);
       }
     }
     if (parsed.length > 0) {
@@ -1527,8 +1527,18 @@ export interface ExtranetPlayerBreakdownResult {
   tournaments: ExtranetBreakdownTournament[];
 }
 
-const extranetRawPlayerDataCache = new Map<string, UnknownRecord>();
-const extranetRawPlayerDataByTokens = new Map<string, UnknownRecord>();
+interface CachedExtranetPlayerRow {
+  row: UnknownRecord;
+  countryCode: string;
+}
+
+const extranetRawPlayerDataCache = new Map<string, CachedExtranetPlayerRow>();
+const extranetRawPlayerDataByTokens = new Map<string, CachedExtranetPlayerRow>();
+
+function normalizeExtranetCountryCode(countryCode?: string | null): string {
+  const code = (countryCode ?? '').trim().toUpperCase();
+  return code && code !== 'INT' ? code : '';
+}
 
 function normalizeExtranetNameKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1548,25 +1558,61 @@ function cacheExtranetPlayerData(
   discipline: ExtranetDisciplineCode,
   name: string,
   rawRow: UnknownRecord,
+  countryCode?: string | null,
 ): void {
-  const exactKey = `${discipline}:${normalizeExtranetNameKey(name)}`;
-  extranetRawPlayerDataCache.set(exactKey, rawRow);
-  const tokenKey = `${discipline}:${normalizeExtranetTokenKey(name)}`;
-  if (tokenKey.length > 3) {
-    extranetRawPlayerDataByTokens.set(tokenKey, rawRow);
+  const code = normalizeExtranetCountryCode(countryCode);
+  const entry: CachedExtranetPlayerRow = { row: rawRow, countryCode: code };
+  const exactBase = `${discipline}:${normalizeExtranetNameKey(name)}`;
+  if (code) {
+    extranetRawPlayerDataCache.set(`${exactBase}:${code}`, entry);
+  }
+  const existingExact = extranetRawPlayerDataCache.get(exactBase);
+  if (!existingExact || !code || existingExact.countryCode === code) {
+    extranetRawPlayerDataCache.set(exactBase, entry);
+  }
+
+  const tokenPart = normalizeExtranetTokenKey(name);
+  if (tokenPart.length > 3) {
+    const tokenBase = `${discipline}:${tokenPart}`;
+    if (code) {
+      extranetRawPlayerDataByTokens.set(`${tokenBase}:${code}`, entry);
+    }
+    const existingTok = extranetRawPlayerDataByTokens.get(tokenBase);
+    if (!existingTok || !code || existingTok.countryCode === code) {
+      extranetRawPlayerDataByTokens.set(tokenBase, entry);
+    }
   }
 }
 
 export function getCachedExtranetPlayerData(
   discipline: ExtranetDisciplineCode,
   name: string,
+  countryCode?: string | null,
 ): UnknownRecord | null {
-  const exact = extranetRawPlayerDataCache.get(`${discipline}:${normalizeExtranetNameKey(name)}`);
-  if (exact) return exact;
-  const byTokens = extranetRawPlayerDataByTokens.get(
-    `${discipline}:${normalizeExtranetTokenKey(name)}`,
-  );
-  return byTokens ?? null;
+  const code = normalizeExtranetCountryCode(countryCode);
+  const exactBase = `${discipline}:${normalizeExtranetNameKey(name)}`;
+  if (code) {
+    const exactCountry = extranetRawPlayerDataCache.get(`${exactBase}:${code}`);
+    if (exactCountry) return exactCountry.row;
+  }
+  const exact = extranetRawPlayerDataCache.get(exactBase);
+  if (exact && (!code || !exact.countryCode || exact.countryCode === code)) {
+    return exact.row;
+  }
+
+  const tokenPart = normalizeExtranetTokenKey(name);
+  if (tokenPart.length > 3) {
+    const tokenBase = `${discipline}:${tokenPart}`;
+    if (code) {
+      const tokCountry = extranetRawPlayerDataByTokens.get(`${tokenBase}:${code}`);
+      if (tokCountry) return tokCountry.row;
+    }
+    const byTokens = extranetRawPlayerDataByTokens.get(tokenBase);
+    if (byTokens && (!code || !byTokens.countryCode || byTokens.countryCode === code)) {
+      return byTokens.row;
+    }
+  }
+  return null;
 }
 
 function normalizeBreakdownRoundLabel(raw: unknown): string {

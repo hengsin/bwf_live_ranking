@@ -2053,6 +2053,7 @@ export interface PlayerFloorRequest {
   name: string;
   profileSlug?: string | null;
   discipline: DisciplineCode;
+  countryCode?: string;
   officialPoints: number;
   tournamentsCount?: number;
   extraPriorScores?: number[];
@@ -2080,8 +2081,19 @@ const PLAYER_FLOOR_TTL_MS = 30 * 60 * 1000;
 const playerFloorCache = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
 const playerFloorInFlight = new Map<string, Promise<PlayerFloorResult>>();
 
-const extranetBreakdownStore = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
-const extranetBreakdownByTokens = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
+interface StoredExtranetBreakdown {
+  expiresAt: number;
+  data: PlayerFloorResult;
+  countryCode: string;
+}
+
+const extranetBreakdownStore = new Map<string, StoredExtranetBreakdown>();
+const extranetBreakdownByTokens = new Map<string, StoredExtranetBreakdown>();
+
+function normalizeBreakdownCountryCode(countryCode?: string | null): string {
+  const code = (countryCode ?? '').trim().toUpperCase();
+  return code && code !== 'INT' ? code : '';
+}
 
 function normalizeBreakdownLookupKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2173,6 +2185,7 @@ export function buildFloorResultFromExtranetBreakdown(
 export function ingestExtranetPlayerBreakdown(params: {
   discipline: DisciplineCode;
   name: string;
+  countryCode?: string | null;
   officialPoints: number;
   tournamentsCount?: number | null;
   tournaments: ExtranetBreakdownTournament[];
@@ -2185,12 +2198,31 @@ export function ingestExtranetPlayerBreakdown(params: {
     params.tournamentsCount,
     params.tournaments,
   );
-  const record = { expiresAt: Date.now() + PLAYER_FLOOR_TTL_MS, data: result };
-  const exactKey = `${params.discipline}:${normalizeBreakdownLookupKey(params.name)}`;
-  extranetBreakdownStore.set(exactKey, record);
-  const tokenKey = `${params.discipline}:${normalizeBreakdownTokenKey(params.name)}`;
-  if (tokenKey.length > 3) {
-    extranetBreakdownByTokens.set(tokenKey, record);
+  const code = normalizeBreakdownCountryCode(params.countryCode);
+  const record: StoredExtranetBreakdown = {
+    expiresAt: Date.now() + PLAYER_FLOOR_TTL_MS,
+    data: result,
+    countryCode: code,
+  };
+  const exactBase = `${params.discipline}:${normalizeBreakdownLookupKey(params.name)}`;
+  if (code) {
+    extranetBreakdownStore.set(`${exactBase}:${code}`, record);
+  }
+  const existingExact = extranetBreakdownStore.get(exactBase);
+  if (!existingExact || existingExact.expiresAt <= Date.now() || !code || existingExact.countryCode === code) {
+    extranetBreakdownStore.set(exactBase, record);
+  }
+
+  const tokenPart = normalizeBreakdownTokenKey(params.name);
+  if (tokenPart.length > 3) {
+    const tokenBase = `${params.discipline}:${tokenPart}`;
+    if (code) {
+      extranetBreakdownByTokens.set(`${tokenBase}:${code}`, record);
+    }
+    const existingTok = extranetBreakdownByTokens.get(tokenBase);
+    if (!existingTok || existingTok.expiresAt <= Date.now() || !code || existingTok.countryCode === code) {
+      extranetBreakdownByTokens.set(tokenBase, record);
+    }
   }
   return result;
 }
@@ -2198,13 +2230,36 @@ export function ingestExtranetPlayerBreakdown(params: {
 export function getExtranetPlayerFloor(
   discipline: DisciplineCode,
   name: string,
+  countryCode?: string | null,
 ): PlayerFloorResult | null {
-  const exact = extranetBreakdownStore.get(`${discipline}:${normalizeBreakdownLookupKey(name)}`);
-  if (exact && exact.expiresAt > Date.now()) return exact.data;
-  const byTokens = extranetBreakdownByTokens.get(
-    `${discipline}:${normalizeBreakdownTokenKey(name)}`,
-  );
-  if (byTokens && byTokens.expiresAt > Date.now()) return byTokens.data;
+  const now = Date.now();
+  const code = normalizeBreakdownCountryCode(countryCode);
+  const exactBase = `${discipline}:${normalizeBreakdownLookupKey(name)}`;
+  if (code) {
+    const exactCountry = extranetBreakdownStore.get(`${exactBase}:${code}`);
+    if (exactCountry && exactCountry.expiresAt > now) return exactCountry.data;
+  }
+  const exact = extranetBreakdownStore.get(exactBase);
+  if (exact && exact.expiresAt > now && (!code || !exact.countryCode || exact.countryCode === code)) {
+    return exact.data;
+  }
+
+  const tokenPart = normalizeBreakdownTokenKey(name);
+  if (tokenPart.length > 3) {
+    const tokenBase = `${discipline}:${tokenPart}`;
+    if (code) {
+      const tokCountry = extranetBreakdownByTokens.get(`${tokenBase}:${code}`);
+      if (tokCountry && tokCountry.expiresAt > now) return tokCountry.data;
+    }
+    const byTokens = extranetBreakdownByTokens.get(tokenBase);
+    if (
+      byTokens &&
+      byTokens.expiresAt > now &&
+      (!code || !byTokens.countryCode || byTokens.countryCode === code)
+    ) {
+      return byTokens.data;
+    }
+  }
   return null;
 }
 
@@ -2468,14 +2523,14 @@ async function fetchSinglePlayerTenthBestFloor(
   weekStart: string,
 ): Promise<PlayerFloorResult> {
   // 0. Official BWF Extranet 52-week breakdown takes top priority (exact official 10th-best & full history)
-  const extranetCached = getExtranetPlayerFloor(req.discipline, req.name);
+  const extranetCached = getExtranetPlayerFloor(req.discipline, req.name, req.countryCode);
   if (extranetCached) {
     return extranetCached;
   }
 
   // On Android Capacitor / Chrome Extension, query vue-rankingbreakdown directly if raw playerData is cached
   if (isChromiumClientRuntime()) {
-    const rawRow = getCachedExtranetPlayerData(req.discipline, req.name);
+    const rawRow = getCachedExtranetPlayerData(req.discipline, req.name, req.countryCode);
     if (rawRow) {
       const fetched = await fetchExtranetRankingBreakdown(req.discipline, rawRow, {
         name: req.name,
@@ -2486,6 +2541,7 @@ async function fetchSinglePlayerTenthBestFloor(
         const ingested = ingestExtranetPlayerBreakdown({
           discipline: req.discipline,
           name: req.name,
+          countryCode: req.countryCode,
           officialPoints: req.officialPoints || fetched.officialPoints,
           tournamentsCount: req.tournamentsCount ?? fetched.tournamentsCount,
           tournaments: fetched.tournaments,
@@ -4025,16 +4081,74 @@ export interface LiveProjectionResult {
   } | null;
 }
 
+function recordCountryCompatible(
+  recordCountry: string | undefined,
+  targetCountryCode: string | undefined,
+): boolean {
+  const target = normalizeBreakdownCountryCode(targetCountryCode);
+  if (!target) return true;
+  const raw = (recordCountry ?? '').trim();
+  if (!raw || raw.toUpperCase() === 'INT') return true;
+  const upper = raw.toUpperCase();
+  if (upper === target) return true;
+  // Compare against common 3-letter code or full country name prefixes when record stores countryName
+  const codeAliases: Record<string, string[]> = {
+    CAN: ['CANADA'],
+    USA: ['UNITED STATES', 'U.S.A.', 'US'],
+    CHN: ['CHINA', "PEOPLE'S REPUBLIC OF CHINA"],
+    TPE: ['CHINESE TAIPEI', 'TAIWAN'],
+    MAS: ['MALAYSIA'],
+    INA: ['INDONESIA'],
+    IND: ['INDIA'],
+    JPN: ['JAPAN'],
+    KOR: ['KOREA', 'SOUTH KOREA', 'REPUBLIC OF KOREA'],
+    DEN: ['DENMARK'],
+    FRA: ['FRANCE'],
+    THA: ['THAILAND'],
+    SGP: ['SINGAPORE'],
+    HKG: ['HONG KONG'],
+    ENG: ['ENGLAND', 'GREAT BRITAIN'],
+    GER: ['GERMANY'],
+    NED: ['NETHERLANDS'],
+    ESP: ['SPAIN'],
+    AUS: ['AUSTRALIA'],
+    NZL: ['NEW ZEALAND'],
+    VIE: ['VIETNAM', 'VIET NAM'],
+    BRA: ['BRAZIL'],
+    MEX: ['MEXICO'],
+    GUA: ['GUATEMALA'],
+    PER: ['PERU'],
+  };
+  if (upper.length === 3 && /^[A-Z]{3}$/.test(upper)) {
+    return upper === target;
+  }
+  const targetAliases = codeAliases[target];
+  if (targetAliases && targetAliases.some((a) => upper.includes(a))) {
+    return true;
+  }
+  // If recordCountry clearly matches a DIFFERENT known nation's aliases, reject the mismatch
+  for (const [otherCode, aliases] of Object.entries(codeAliases)) {
+    if (otherCode !== target && aliases.some((a) => upper === a || upper.includes(a))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function matchPlayerRecord<
-  T extends { normalizedKey: string; tokenKey: string; competitorName: string },
->(playerName: string, records: T[]): T | undefined {
+  T extends { normalizedKey: string; tokenKey: string; competitorName: string; countryName?: string },
+>(playerName: string, records: T[], countryCode?: string): T | undefined {
   if (records.length === 0) return undefined;
   const norm = normalizePlayerKey(playerName);
-  const exact = records.find((r) => r.normalizedKey === norm);
+  const exact = records.find(
+    (r) => r.normalizedKey === norm && recordCountryCompatible(r.countryName, countryCode),
+  );
   if (exact) return exact;
 
   const tok = sortedTokensKey(playerName);
-  const byToken = records.find((r) => r.tokenKey === tok);
+  const byToken = records.find(
+    (r) => r.tokenKey === tok && recordCountryCompatible(r.countryName, countryCode),
+  );
   if (byToken) return byToken;
 
   // Doubles fuzzy match (handles slight romanization differences or inverted surnames)
@@ -4044,6 +4158,7 @@ export function matchPlayerRecord<
     .filter(Boolean);
   if (parts.length === 2) {
     return records.find((r) => {
+      if (!recordCountryCompatible(r.countryName, countryCode)) return false;
       const rParts = r.competitorName
         .split('/')
         .map((p) => sortedTokensKey(p))
@@ -4063,8 +4178,8 @@ export function matchPlayerRecord<
 }
 
 export function matchAllPlayerRecords<
-  T extends { normalizedKey: string; tokenKey: string; competitorName: string },
->(playerName: string, records: T[]): T[] {
+  T extends { normalizedKey: string; tokenKey: string; competitorName: string; countryName?: string },
+>(playerName: string, records: T[], countryCode?: string): T[] {
   if (records.length === 0) return [];
   const norm = normalizePlayerKey(playerName);
   const tok = sortedTokensKey(playerName);
@@ -4074,6 +4189,7 @@ export function matchAllPlayerRecords<
     .filter(Boolean);
 
   return records.filter((r) => {
+    if (!recordCountryCompatible(r.countryName, countryCode)) return false;
     if (r.normalizedKey === norm || r.tokenKey === tok) return true;
     if (parts.length === 2) {
       const rParts = r.competitorName
@@ -4107,8 +4223,8 @@ export function computeLiveProjectionForEntry(
   disciplineProgress: PlayerTournamentProgress[],
   disciplineExpiring: ExpiringResult[],
 ): LiveProjectionResult {
-  const matchedProgress = matchPlayerRecord(entry.name, disciplineProgress);
-  const matchedExpiring = matchPlayerRecord(entry.name, disciplineExpiring);
+  const matchedProgress = matchPlayerRecord(entry.name, disciplineProgress, entry.countryCode);
+  const matchedExpiring = matchPlayerRecord(entry.name, disciplineExpiring, entry.countryCode);
   const floorExpiry = inspectFloorExpiringForWeek(
     entry.floorData,
     entry.weekStart,

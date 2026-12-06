@@ -424,10 +424,10 @@ export function ingestExtranetRankingsPayload(
   if (mode === 'merge' && existing) {
     const mergedMap = new Map<string, ExtranetRankingEntry>();
     for (const e of existing.entries) {
-      mergedMap.set(normalizeNameKey(e.name), e);
+      mergedMap.set(entryIdentityKey(e.name, e.countryCode), e);
     }
     for (const e of sanitized) {
-      mergedMap.set(normalizeNameKey(e.name), e);
+      mergedMap.set(entryIdentityKey(e.name, e.countryCode), e);
     }
     finalEntries = Array.from(mergedMap.values()).sort((a, b) => a.rank - b.rank);
     finalTotal = Math.max(existing.totalCount, incomingTotal, finalEntries.length);
@@ -509,10 +509,18 @@ function convertExtranetEntriesToRanked(
   discipline: string,
   entries: ExtranetRankingEntry[],
 ): RankedEntry[] {
+  const usedIds = new Set<string>();
   return entries.map((e) => {
     const code = e.countryCode || 'INT';
+    const baseId = slugifyEntryId(discipline, e.name);
+    let id = baseId;
+    if (usedIds.has(id)) {
+      const withCountry = `${baseId}-${code.toLowerCase()}`;
+      id = usedIds.has(withCountry) ? `${withCountry}-${e.rank}` : withCountry;
+    }
+    usedIds.add(id);
     return {
-      id: slugifyEntryId(discipline, e.name),
+      id,
       rank: e.rank,
       previousRank: e.previousRank,
       rankChange: e.rankChange,
@@ -561,9 +569,9 @@ function mergeExtranetAndPrimaryEntries(
   const matchedBpKeys = new Set<string>();
 
   const merged = extranetRanked.map((entry) => {
-    const bpMatch = bpIndex.find(entry.name);
+    const bpMatch = bpIndex.find(entry.name, entry.countryCode);
     if (!bpMatch) return entry;
-    matchedBpKeys.add(normalizeNameKey(bpMatch.name));
+    matchedBpKeys.add(entryIdentityKey(bpMatch.name, bpMatch.countryCode));
     return {
       ...entry,
       profileSlug: bpMatch.profileSlug ?? entry.profileSlug ?? null,
@@ -581,8 +589,8 @@ function mergeExtranetAndPrimaryEntries(
   for (const bp of bpEnriched) {
     if (
       !coveredRanks.has(bp.rank) &&
-      !matchedBpKeys.has(normalizeNameKey(bp.name)) &&
-      !mergedIndex.find(bp.name)
+      !matchedBpKeys.has(entryIdentityKey(bp.name, bp.countryCode)) &&
+      !mergedIndex.find(bp.name, bp.countryCode)
     ) {
       merged.push(bp);
     }
@@ -602,6 +610,35 @@ function slugifyEntryId(discipline: string, name: string): string {
 
 function normalizeNameKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function normalizeEntryCountry(countryCode?: string | null): string {
+  const code = (countryCode ?? '').trim().toUpperCase();
+  return code && code !== 'INT' ? code : '';
+}
+
+function entryIdentityKey(name: string, countryCode?: string | null): string {
+  const code = normalizeEntryCountry(countryCode);
+  return `${normalizeNameKey(name)}::${code || 'INT'}`;
+}
+
+function areCountriesCompatible(a?: string | null, b?: string | null): boolean {
+  const codeA = normalizeEntryCountry(a);
+  const codeB = normalizeEntryCountry(b);
+  if (!codeA || !codeB) return true;
+  return codeA === codeB;
+}
+
+function pickBestCandidateByCountry(
+  candidates: RankedEntry[] | undefined,
+  targetCountryCode?: string | null,
+): RankedEntry | undefined {
+  if (!candidates || candidates.length === 0) return undefined;
+  const target = normalizeEntryCountry(targetCountryCode);
+  if (!target) return candidates[0];
+  const exactCountry = candidates.find((c) => normalizeEntryCountry(c.countryCode) === target);
+  if (exactCountry) return exactCountry;
+  return candidates.find((c) => areCountriesCompatible(c.countryCode, target));
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -627,44 +664,53 @@ function entryNameTokensKey(name: string): string {
 }
 
 interface EntryLookupIndex {
-  find: (targetName: string) => RankedEntry | undefined;
+  find: (targetName: string, targetCountryCode?: string | null) => RankedEntry | undefined;
 }
 
 function buildEntryLookupIndex(list: RankedEntry[]): EntryLookupIndex {
-  const byExact = new Map<string, RankedEntry>();
-  const byTokens = new Map<string, RankedEntry>();
-  const byDoublesPart = new Map<string, RankedEntry>();
+  const byExact = new Map<string, RankedEntry[]>();
+  const byTokens = new Map<string, RankedEntry[]>();
+  const byDoublesPart = new Map<string, RankedEntry[]>();
+
+  const pushMap = (map: Map<string, RankedEntry[]>, key: string, item: RankedEntry) => {
+    const arr = map.get(key);
+    if (arr) {
+      arr.push(item);
+    } else {
+      map.set(key, [item]);
+    }
+  };
 
   for (const e of list) {
     const exact = normalizeNameKey(e.name);
-    if (exact && !byExact.has(exact)) byExact.set(exact, e);
+    if (exact) pushMap(byExact, exact, e);
     const tokens = entryNameTokensKey(e.name);
-    if (tokens && !byTokens.has(tokens)) byTokens.set(tokens, e);
+    if (tokens) pushMap(byTokens, tokens, e);
     const parts = e.name.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
     if (parts.length === 2) {
       for (const p of parts) {
-        if (p.length >= 6 && !byDoublesPart.has(p)) {
-          byDoublesPart.set(p, e);
+        if (p.length >= 6) {
+          pushMap(byDoublesPart, p, e);
         }
       }
     }
   }
 
   return {
-    find(targetName: string): RankedEntry | undefined {
+    find(targetName: string, targetCountryCode?: string | null): RankedEntry | undefined {
       const exactKey = normalizeNameKey(targetName);
-      const exact = byExact.get(exactKey);
+      const exact = pickBestCandidateByCountry(byExact.get(exactKey), targetCountryCode);
       if (exact) return exact;
 
       const tokenKey = entryNameTokensKey(targetName);
-      const byTok = byTokens.get(tokenKey);
+      const byTok = pickBestCandidateByCountry(byTokens.get(tokenKey), targetCountryCode);
       if (byTok) return byTok;
 
       const targetParts = targetName.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
       if (targetParts.length === 2) {
         for (const tp of targetParts) {
           if (tp.length >= 6) {
-            const matched = byDoublesPart.get(tp);
+            const matched = pickBestCandidateByCountry(byDoublesPart.get(tp), targetCountryCode);
             if (matched) return matched;
           }
         }
@@ -674,24 +720,31 @@ function buildEntryLookupIndex(list: RankedEntry[]): EntryLookupIndex {
   };
 }
 
-function findMatchingEntry(targetName: string, list: RankedEntry[]): RankedEntry | undefined {
+function findMatchingEntry(
+  targetName: string,
+  list: RankedEntry[],
+  targetCountryCode?: string | null,
+): RankedEntry | undefined {
   const exactKey = normalizeNameKey(targetName);
-  const exact = list.find((e) => normalizeNameKey(e.name) === exactKey);
+  const exactCandidates = list.filter((e) => normalizeNameKey(e.name) === exactKey);
+  const exact = pickBestCandidateByCountry(exactCandidates, targetCountryCode);
   if (exact) return exact;
 
   // Handle inverted order (e.g., "Se Young AN" vs "An Se-young", "Weikeng LIANG" vs "Liang Weikeng")
   const targetSorted = entryNameTokensKey(targetName);
-  const byTokens = list.find((e) => entryNameTokensKey(e.name) === targetSorted);
+  const tokenCandidates = list.filter((e) => entryNameTokensKey(e.name) === targetSorted);
+  const byTokens = pickBestCandidateByCountry(tokenCandidates, targetCountryCode);
   if (byTokens) return byTokens;
 
   // Fallback for doubles pairs with spelling variants (e.g. Izzudin vs Izzuddin)
   const targetParts = targetName.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
   if (targetParts.length === 2) {
-    return list.find((e) => {
+    const doublesCandidates = list.filter((e) => {
       const parts = e.name.split('/').map((p) => normalizeNameKey(p)).filter(Boolean);
       if (parts.length !== 2) return false;
       return targetParts.some((tp) => tp.length >= 6 && parts.includes(tp));
     });
+    return pickBestCandidateByCountry(doublesCandidates, targetCountryCode);
   }
   return undefined;
 }
@@ -1612,8 +1665,14 @@ function enrichEntriesWithMetadata(
   raceEntries: RankedEntry[],
 ): RankedEntry[] {
   return entries.map((entry) => {
-    const matchedWiki = wikiEntries.length > 0 ? findMatchingEntry(entry.name, wikiEntries) : undefined;
-    const matchedRace = raceEntries.length > 0 ? findMatchingEntry(entry.name, raceEntries) : undefined;
+    const matchedWiki =
+      wikiEntries.length > 0
+        ? findMatchingEntry(entry.name, wikiEntries, entry.countryCode)
+        : undefined;
+    const matchedRace =
+      raceEntries.length > 0
+        ? findMatchingEntry(entry.name, raceEntries, entry.countryCode)
+        : undefined;
 
     if (!matchedWiki && !matchedRace) return entry;
 
@@ -1973,7 +2032,7 @@ export function handleRankings(
 
             const badonaviIndex = buildEntryLookupIndex(allBadonavi);
             basePool = basePool.map((e) => {
-              const bm = badonaviIndex.find(e.name);
+              const bm = badonaviIndex.find(e.name, e.countryCode);
               return bm ? { ...e, pointsDelta: bm.pointsDelta } : e;
             });
 
@@ -1982,9 +2041,9 @@ export function handleRankings(
               const seenExtraKeys = new Set<string>();
               const beyondRaw: RankedEntry[] = [];
               for (const e of allBadonavi) {
-                if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress)) continue;
-                if (existingIndex.find(e.name)) continue;
-                const dedupKey = normalizeNameKey(e.name);
+                if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress, e.countryCode)) continue;
+                if (existingIndex.find(e.name, e.countryCode)) continue;
+                const dedupKey = entryIdentityKey(e.name, e.countryCode);
                 if (seenExtraKeys.has(dedupKey)) continue;
                 seenExtraKeys.add(dedupKey);
                 beyondRaw.push(e);
@@ -2008,8 +2067,8 @@ export function handleRankings(
           const seenKeys = new Set<string>();
           const dedupedRaw: RankedEntry[] = [];
           for (const e of catalog.entries) {
-            if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress)) continue;
-            const dedupKey = normalizeNameKey(e.name);
+            if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress, e.countryCode)) continue;
+            const dedupKey = entryIdentityKey(e.name, e.countryCode);
             if (seenKeys.has(dedupKey)) continue;
             seenKeys.add(dedupKey);
             dedupedRaw.push(e);
@@ -2039,22 +2098,29 @@ export function handleRankings(
         // Resolve exact 52-week 10th-best & 11th-best tournament floors (BWF Clause 2.2, 5.1 & 5.2)
         const floorRequests: PlayerFloorRequest[] = [];
         for (const entry of basePool) {
-          const hasProgress = Boolean(matchPlayerRecord(entry.name, discProgress));
-          const matchedExpiringAll = matchAllPlayerRecords(entry.name, discExpiring);
+          const hasProgress = Boolean(matchPlayerRecord(entry.name, discProgress, entry.countryCode));
+          const matchedExpiringAll = matchAllPlayerRecords(entry.name, discExpiring, entry.countryCode);
           const hasExpiring = matchedExpiringAll.length > 0;
           if (!hasProgress && !hasExpiring) continue;
 
           // Players with < 10 counted tournaments can still have 52-week expiring tournaments (Clause 2.2),
           // so never skip them when official BWF Extranet breakdown data is cached or directly fetchable.
-          const hasExtranetFloor = Boolean(getExtranetPlayerFloor(discKey, entry.name));
+          const hasExtranetFloor = Boolean(
+            getExtranetPlayerFloor(discKey, entry.name, entry.countryCode),
+          );
           const hasChromiumRawRow =
-            isChromiumClientRuntime() && Boolean(getCachedExtranetPlayerData(discKey, entry.name));
+            isChromiumClientRuntime() &&
+            Boolean(getCachedExtranetPlayerData(discKey, entry.name, entry.countryCode));
           const isUnderTen = entry.tournamentsCount !== undefined && entry.tournamentsCount < 10;
           if (!hasExtranetFloor && !hasChromiumRawRow && (!entry.profileSlug || isUnderTen)) {
             continue;
           }
 
-          const matchedPrevActive = matchAllPlayerRecords(entry.name, discPrevYearActive);
+          const matchedPrevActive = matchAllPlayerRecords(
+            entry.name,
+            discPrevYearActive,
+            entry.countryCode,
+          );
           const extraPriorScores = [
             ...matchedPrevActive.map((r) => r.earnedPoints),
             ...matchedExpiringAll.map((r) => r.expiringPoints),
@@ -2063,6 +2129,7 @@ export function handleRankings(
           floorRequests.push({
             entryId: entry.id,
             name: entry.name,
+            countryCode: entry.countryCode,
             profileSlug: entry.profileSlug,
             discipline: discKey,
             officialPoints: entry.points,
@@ -2079,7 +2146,9 @@ export function handleRankings(
         // Apply BWF Section 5.3.3.1 V6.0 live points projection
         const projectedPool: RankedEntry[] = basePool.map((entry) => {
           const floorData =
-            exactFloors.get(entry.id) ?? getExtranetPlayerFloor(discKey, entry.name) ?? null;
+            exactFloors.get(entry.id) ??
+            getExtranetPlayerFloor(discKey, entry.name, entry.countryCode) ??
+            null;
           const proj = computeLiveProjectionForEntry(
             {
               id: entry.id,
@@ -2705,15 +2774,18 @@ export function handlePlayerProfile(
           ingestExtranetPlayerBreakdown({
             discipline: discipline as LiveDisciplineCode,
             name,
+            countryCode,
             officialPoints: bdPts,
             tournamentsCount: bdCount,
             tournaments: sanitizedTournaments,
           });
-          profileCache.delete(`${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`);
+          profileCache.delete(
+            `${discipline}:${normalizeNameKey(name)}:${normalizeEntryCountry(countryCode) || 'ANY'}:${liveWeek.window.weekStart}`,
+          );
         }
       }
 
-      const cacheKey = `${discipline}:${normalizeNameKey(name)}:${liveWeek.window.weekStart}`;
+      const cacheKey = `${discipline}:${normalizeNameKey(name)}:${normalizeEntryCountry(countryCode) || 'ANY'}:${liveWeek.window.weekStart}`;
       const cached = profileCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         res.json(cached.data);
@@ -2742,7 +2814,9 @@ export function handlePlayerProfile(
             : wikiEntries;
 
       const matchedEntry =
-        findMatchingEntry(name, topList) ?? findMatchingEntry(name, wikiEntries) ?? null;
+        findMatchingEntry(name, topList, countryCode) ??
+        findMatchingEntry(name, wikiEntries, countryCode) ??
+        null;
       const top50 = topList.slice(0, 100);
 
       // Kick off 52-week tournament breakdown fetch in parallel with Wikipedia bios
@@ -2759,11 +2833,20 @@ export function handlePlayerProfile(
             : 0;
       const officialPtsForBreakdown = matchedEntry?.points ?? fallbackOfficialPoints;
       const breakdownName = matchedEntry?.name ?? name;
+      const breakdownCountryCode = matchedEntry?.countryCode ?? countryCode;
 
-      const matchedProgress = matchPlayerRecord(breakdownName, discProgress);
-      const matchedExpiringAll = matchAllPlayerRecords(breakdownName, discExpiring);
+      const matchedProgress = matchPlayerRecord(breakdownName, discProgress, breakdownCountryCode);
+      const matchedExpiringAll = matchAllPlayerRecords(
+        breakdownName,
+        discExpiring,
+        breakdownCountryCode,
+      );
       const matchedExpiring = matchedExpiringAll[0];
-      const matchedPrevActive = matchAllPlayerRecords(breakdownName, discPrevYearActive);
+      const matchedPrevActive = matchAllPlayerRecords(
+        breakdownName,
+        discPrevYearActive,
+        breakdownCountryCode,
+      );
 
       const extraPriorTournaments: ParsedPriorTournament[] = [
         ...matchedPrevActive
@@ -2800,6 +2883,7 @@ export function handlePlayerProfile(
               {
                 entryId: matchedEntry?.id ?? slugifyEntryId(discipline, name),
                 name: breakdownName,
+                countryCode: breakdownCountryCode,
                 profileSlug: matchedEntry?.profileSlug ?? null,
                 discipline: discKey,
                 officialPoints: officialPtsForBreakdown,
@@ -3205,12 +3289,17 @@ export async function handleExtranetBreakdownsSync(
         item.tournamentsCount <= 200
           ? Math.round(item.tournamentsCount)
           : null;
+      const itemCountryCode =
+        typeof item.countryCode === 'string'
+          ? item.countryCode.trim().toUpperCase().slice(0, 6)
+          : undefined;
       const tournaments = sanitizeExtranetBreakdownItems(item.tournaments);
       if (tournaments.length === 0) continue;
 
       const stored = ingestExtranetPlayerBreakdown({
         discipline: discipline as LiveDisciplineCode,
         name,
+        countryCode: itemCountryCode,
         officialPoints,
         tournamentsCount,
         tournaments,

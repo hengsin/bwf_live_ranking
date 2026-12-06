@@ -174,12 +174,13 @@ export default function App() {
       const seenKeys = new Set<string>();
 
       for (const entry of entries) {
-        const key = `${discipline}:${entry.name.toLowerCase()}`;
+        const code = (entry.countryCode || '').trim().toUpperCase();
+        const key = `${discipline}:${entry.name.toLowerCase()}:${code}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
         if (!options.force && syncedBreakdownKeysRef.current.has(key)) continue;
         if (inFlightBreakdownKeysRef.current.has(key)) continue;
-        const rawRow = getCachedExtranetPlayerData(discipline, entry.name);
+        const rawRow = getCachedExtranetPlayerData(discipline, entry.name, entry.countryCode);
         if (!rawRow && !options.allowSearchLookup) continue;
         inFlightBreakdownKeysRef.current.add(key);
         toFetch.push({ entry, key, rawRow });
@@ -189,6 +190,7 @@ export default function App() {
       let anySynced = false;
       const pendingItems: Array<{
         name: string;
+        countryCode?: string;
         officialPoints: number;
         tournamentsCount: number | null;
         tournaments: Array<{
@@ -228,14 +230,19 @@ export default function App() {
         const results = await Promise.all(
           batch.map(async ({ entry, key, rawRow }) => {
             try {
-              let resolvedRawRow = rawRow ?? getCachedExtranetPlayerData(discipline, entry.name);
+              let resolvedRawRow =
+                rawRow ?? getCachedExtranetPlayerData(discipline, entry.name, entry.countryCode);
               if (!resolvedRawRow && options.allowSearchLookup) {
                 await fetchExtranetRankingsPage(discipline, {
                   page: 1,
                   pageKey: 10,
                   searchKey: entry.name,
                 });
-                resolvedRawRow = getCachedExtranetPlayerData(discipline, entry.name);
+                resolvedRawRow = getCachedExtranetPlayerData(
+                  discipline,
+                  entry.name,
+                  entry.countryCode,
+                );
               }
               if (!resolvedRawRow) return null;
               const bd = await fetchExtranetRankingBreakdown(discipline, resolvedRawRow, {
@@ -244,7 +251,7 @@ export default function App() {
                 tournamentsCount: entry.tournamentsCount ?? null,
               });
               if (bd && bd.tournaments.length > 0) {
-                return { key, bd };
+                return { key, countryCode: entry.countryCode, bd };
               }
             } catch {
               // Individual breakdown failure is non-fatal
@@ -259,6 +266,7 @@ export default function App() {
           syncedBreakdownKeysRef.current.add(item.key);
           pendingItems.push({
             name: item.bd.name,
+            countryCode: item.countryCode,
             officialPoints: item.bd.officialPoints,
             tournamentsCount: item.bd.tournamentsCount,
             tournaments: item.bd.tournaments,

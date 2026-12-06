@@ -158,7 +158,11 @@ export function PlayerDossierDrawer({
           controller.signal.addEventListener('abort', onOuterAbort, { once: true });
           const bdTimeout = window.setTimeout(() => bdController.abort(), 6000);
           try {
-            let rawPlayerData = getCachedExtranetPlayerData(discipline, entryName);
+            let rawPlayerData = getCachedExtranetPlayerData(
+              discipline,
+              entryName,
+              currentEntry.countryCode,
+            );
             if (!rawPlayerData) {
               await fetchExtranetRankingsPage(discipline, {
                 page: 1,
@@ -166,7 +170,11 @@ export function PlayerDossierDrawer({
                 searchKey: entryName,
                 signal: bdController.signal,
               });
-              rawPlayerData = getCachedExtranetPlayerData(discipline, entryName);
+              rawPlayerData = getCachedExtranetPlayerData(
+                discipline,
+                entryName,
+                currentEntry.countryCode,
+              );
             }
             if (rawPlayerData && !bdController.signal.aborted) {
               const bd = await fetchExtranetRankingBreakdown(discipline, rawPlayerData, {
