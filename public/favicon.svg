@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="sr-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E8660" />
+      <stop offset="100%" stop-color="#074F38" />
+    </linearGradient>
+    <linearGradient id="sr-gold" x1="47" y1="22" x2="47" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7C95C" />
+      <stop offset="100%" stop-color="#E2A025" />
+    </linearGradient>
+  </defs>
+
+  <!-- Court-mat viridian badge -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#sr-bg)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5" />
+
+  <!-- Ascending 3-bar ranking podium (#3, #2, #1 Gold) -->
+  <rect x="12" y="42" width="10" height="12" rx="2.5" fill="#FFFFFF" fill-opacity="0.55" />
+  <rect x="27" y="34" width="10" height="20" rx="2.5" fill="#FFFFFF" fill-opacity="0.88" />
+  <rect x="42" y="22" width="10" height="32" rx="2.5" fill="url(#sr-gold)" />
+
+  <!-- Subtle rising trajectory arc -->
+  <path
+    d="M13 36.5C21 34 28.5 29.5 36.5 22.5"
+    stroke="#5AE4B3"
+    stroke-width="2.4"
+    stroke-linecap="round"
+    stroke-opacity="0.9"
+  />
+
+  <!-- Aerodynamic shuttlecock soaring upward-right along the ranking climb -->
+  <g transform="translate(26.5 19.5) rotate(-38)">
+    <!-- Feather skirt fan -->
+    <path
+      d="M-12.5 -7.5L-1.5 -3.6V3.6L-12.5 7.5C-13.6 5.1 -14.2 2.6 -14.2 0C-14.2 -2.6 -13.6 -5.1 -12.5 -7.5Z"
+      fill="#FFFFFF"
+      fill-opacity="0.96"
+    />
+    <!-- Feather rib grooves -->
+    <path
+      d="M-12.5 -2.6L-1.8 -1.2M-12.5 2.6L-1.8 1.2"
+      stroke="#0A6347"
+      stroke-width="1.35"
+      stroke-linecap="round"
+    />
+    <!-- Collar band -->
+    <rect x="-2.4" y="-4" width="2.8" height="8" rx="1" fill="#074F38" />
+    <!-- Cork head pointing up-right -->
+    <path
+      d="M0.4 -4.2H4.2C6.8 -4.2 8.8 -2.3 8.8 0C8.8 2.3 6.8 4.2 4.2 4.2H0.4V-4.2Z"
+      fill="#FFFFFF"
+    />
+  </g>
+</svg>

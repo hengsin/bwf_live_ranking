@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>ShuttleRank — BWF Live Rankings</title>
+    <title>ShuttleRank | BWF Live Rankings</title>
     <meta
       name="description"
       content="Live Badminton World Federation (BWF) rankings dashboard across all five disciplines with country filtering, player form dossiers, watchlist tracking, and head-to-head comparison."
     />
-    <meta property="og:title" content="ShuttleRank — BWF Live Rankings" />
+    <meta property="og:title" content="ShuttleRank | BWF Live Rankings" />
     <meta
       property="og:description"
       content="Live Badminton World Federation (BWF) rankings dashboard across all five disciplines with country filtering, player form dossiers, watchlist tracking, and head-to-head comparison."
@@ -16,15 +16,16 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f5f7fb" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3" />
-    <link rel="shortcut icon" href="/favicon.ico?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <meta name="theme-color" content="#f4f6f4" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=4" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=4" />
+    <link rel="shortcut icon" href="/favicon.ico?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -42,13 +43,13 @@
           root.style.colorScheme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute('content', resolved === 'dark' ? '#090b12' : '#f5f7fb');
+            meta.setAttribute('content', resolved === 'dark' ? '#0a110e' : '#f4f6f4');
           }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="antialiased selection:bg-indigo-600/15 selection:text-indigo-700 dark:selection:bg-indigo-400/25 dark:selection:text-indigo-200">
+  <body class="antialiased selection:bg-[var(--accent-court-soft)] selection:text-[var(--accent-court-ink)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -60,7 +60,7 @@ function loadInitialPageSize(): number {
 }
 
 export default function App() {
-  const { isMobile, isNativeMobile } = useMobileLayout();
+  const { isMobile } = useMobileLayout();
   const [activeDiscipline, setActiveDiscipline] = useState<DisciplineCode>('MS');
   const [rankingMode, setRankingMode] = useState<RankingMode>('live');
   const [activeView, setActiveView] = useState<WorkspaceView>('rankings');
@@ -751,8 +751,30 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [isMobile]);
 
+  // Update SPA document title on view, discipline, or ranking mode transitions
+  useEffect(() => {
+    const discLabel =
+      DISCIPLINES.find((d) => d.code === activeDiscipline)?.label ?? activeDiscipline;
+    if (activeView === 'watchlist') {
+      document.title = 'Watchlist | ShuttleRank';
+    } else if (activeView === 'compare') {
+      document.title = `${discLabel} head-to-head | ShuttleRank`;
+    } else {
+      const modeSuffix =
+        rankingMode === 'live'
+          ? 'live rankings'
+          : rankingMode === 'world'
+            ? 'official rankings'
+            : 'World Tour race';
+      document.title = `${discLabel} ${modeSuffix} | ShuttleRank`;
+    }
+  }, [activeDiscipline, activeView, rankingMode]);
+
   return (
-    <div className="min-h-screen text-slate-900 dark:text-slate-50">
+    <div className="min-h-screen text-[var(--text-primary)]">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <Sidebar
         activeDiscipline={activeDiscipline}
         activeView={activeView}
@@ -782,17 +804,20 @@ export default function App() {
         <UpdateNotifierBanner />
 
         <main
-          className={`flex-1 w-full max-w-[1280px] mx-auto px-safe ${
+          id="main-content"
+          tabIndex={-1}
+          className={`flex-1 w-full max-w-[1280px] mx-auto px-safe focus:outline-none ${
             isMobile
               ? 'px-3 pt-3 pb-4 space-y-3.5'
               : 'px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6'
           }`}
         >
-          {/* One-Tap Mobile Discipline Strip (non-sticky so sticky chrome stays <= 15%) */}
+          {/* One-Tap Mobile Discipline Strip (non-sticky so sticky chrome stays compact) */}
           {isMobile && activeView === 'rankings' && (
-            <nav
+            <div
+              role="tablist"
               aria-label="Quick BWF discipline switcher"
-              className="grid grid-cols-5 gap-1 p-1 bg-white dark:bg-[#111522] border border-slate-200 dark:border-[#222a3f] rounded-xl broadcast-panel"
+              className="grid grid-cols-5 gap-1 p-1 bg-[var(--surface-subtle)] border border-[var(--border-subtle)] rounded-xl"
             >
               {DISCIPLINES.map((disc) => {
                 const isSelected = activeDiscipline === disc.code;
@@ -800,19 +825,20 @@ export default function App() {
                   <button
                     key={disc.code}
                     type="button"
+                    role="tab"
+                    aria-selected={isSelected}
                     onClick={() => handleSelectDiscipline(disc.code)}
-                    aria-pressed={isSelected}
-                    className={`min-h-[40px] rounded-lg font-mono text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+                    className={`min-h-[40px] rounded-lg tabular-nums text-label font-semibold transition-[background-color,color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                       isSelected
-                        ? 'bg-indigo-600 text-white dark:bg-indigo-500/25 dark:text-indigo-200 dark:ring-1 dark:ring-inset dark:ring-indigo-400/40 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 active:bg-[#eef2ff] dark:active:bg-[#1a2236]'
+                        ? 'bg-[var(--surface-segment)] text-[var(--accent-court-ink)] border border-[var(--border-subtle)]'
+                        : 'text-[var(--text-muted)] border border-transparent active:bg-[var(--surface-hover)]'
                     }`}
                   >
                     {disc.shortLabel}
                   </button>
                 );
               })}
-            </nav>
+            </div>
           )}
 
           {activeView === 'rankings' && (
@@ -864,7 +890,6 @@ export default function App() {
                 watchlistIds={watchlistIds}
                 compareIds={currentCompareIds}
                 isMobile={isMobile}
-                isNativeMobile={isNativeMobile}
                 onChangeMode={handleChangeMode}
                 onChangeSearch={handleChangeSearch}
                 onChangeCountry={handleChangeCountry}
@@ -921,7 +946,7 @@ export default function App() {
           }`}
         >
           <div className="flex justify-end">
-            <span className="font-mono text-xs text-slate-400 dark:text-slate-500 select-none">
+            <span className="tabular-nums text-compact text-[var(--text-muted)] select-none">
               v{__APP_VERSION__}
             </span>
           </div>

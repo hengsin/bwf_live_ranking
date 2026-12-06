@@ -19,7 +19,7 @@ export function ThemeSelector() {
     <div
       role="radiogroup"
       aria-label="Color theme"
-      className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#f8fafc] dark:bg-[#0c101b] border border-slate-200 dark:border-[#222a3f]"
+      className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-subtle)]"
     >
       {OPTIONS.map((opt) => {
         const Icon = opt.icon;
@@ -31,10 +31,10 @@ export function ThemeSelector() {
             role="radio"
             aria-checked={isActive}
             onClick={() => setPreference(opt.value)}
-            className={`min-h-[38px] lg:min-h-[30px] px-1.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+            className={`min-h-[38px] lg:min-h-[32px] px-2 py-1 rounded-md text-label font-semibold inline-flex items-center justify-center gap-1 transition-[background-color,color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
               isActive
-                ? 'bg-white dark:bg-[#1e263b] text-indigo-700 dark:text-indigo-300 ring-1 ring-inset ring-indigo-600/30 dark:ring-indigo-400/35 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-[#eef2ff]/60 dark:hover:bg-[#1a2236]'
+                ? 'bg-[var(--surface-segment)] text-[var(--accent-court-ink)] border border-[var(--border-subtle)]'
+                : 'text-[var(--text-muted)] border border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
             }`}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

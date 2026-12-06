@@ -1,5 +1,3 @@
-import type { DisciplineCode, RankedEntry, RankingMode } from '../types/rankings';
-
 interface CountryMeta {
   name: string;
   flag: string;
@@ -458,121 +456,18 @@ export function formatRelativeTime(isoTimestamp: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-export function exportRankingsToCsv(
-  entries: RankedEntry[],
-  discipline: DisciplineCode,
-  mode: RankingMode,
-  weekLabel: string,
-): void {
-  const headers =
-    mode === 'live'
-      ? [
-          'Live Rank',
-          'Official Rank',
-          'Live Move',
-          'Player / Pair',
-          'Country Code',
-          'Country',
-          'Live Projected Points',
-          'Earned This Week',
-          'Net Projected Delta',
-          'Official Baseline Points',
-          'Active Tournament',
-          'Round',
-        ]
-      : mode === 'world'
-        ? [
-            'Rank',
-            'Rank Change',
-            'Player / Pair',
-            'Country Code',
-            'Country',
-            'Points',
-            'Points Change',
-            'Career Peak Rank',
-            'Career Peak Date',
-          ]
-        : [
-            'Race Rank',
-            'Seed',
-            'Player / Pair',
-            'Country Code',
-            'Country',
-            '2026 Titles',
-            '2026 Finals',
-            '2026 Semifinals',
-            'Qualified',
-          ];
-
-  const escapeCell = (value: string | number): string => {
-    const str = String(value);
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
+/** Validates external URLs to allow strictly http: and https: protocols. */
+export function safeExternalHref(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
     }
-    return str;
-  };
-
-  const rows = entries.map((e) =>
-    mode === 'live'
-      ? [
-          e.rank,
-          e.officialRank ?? e.rank,
-          e.rankChange > 0 ? `+${e.rankChange}` : e.rankChange,
-          e.name,
-          e.countryCode,
-          getCountryDisplayName(e.countryCode, e.countryName),
-          e.points,
-          e.earnedThisWeek ?? 0,
-          (e.projectedDelta ?? 0) > 0 ? `+${e.projectedDelta}` : (e.projectedDelta ?? 0),
-          e.officialPoints ?? e.points,
-          e.liveActivity?.tournamentName ?? '',
-          e.liveActivity?.roundLabel ?? '',
-        ]
-      : mode === 'world'
-        ? [
-            e.rank,
-            e.rankChange > 0 ? `+${e.rankChange}` : e.rankChange,
-            e.name,
-            e.countryCode,
-            getCountryDisplayName(e.countryCode, e.countryName),
-            e.points,
-            e.pointsDelta > 0 ? `+${e.pointsDelta}` : e.pointsDelta,
-            e.peakRank ?? '',
-            e.peakDate ?? '',
-          ]
-        : [
-            e.rank,
-            e.seed ?? '',
-            e.name,
-            e.countryCode,
-            getCountryDisplayName(e.countryCode, e.countryName),
-            e.seasonTitles,
-            e.seasonFinals,
-            e.seasonSemis,
-            e.qualified ? 'Qualified' : 'Contender',
-          ],
-  );
-
-  const modeLabel =
-    mode === 'live'
-      ? 'Live Calculated Rankings (V6.0)'
-      : mode === 'world'
-        ? 'Official World Rankings'
-        : 'World Tour Finals Race';
-
-  const csvContent = [
-    `# BWF ${modeLabel} - ${discipline} (${weekLabel})`,
-    headers.map(escapeCell).join(','),
-    ...rows.map((r) => r.map(escapeCell).join(',')),
-  ].join('\n');
-
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `bwf-${mode}-${discipline.toLowerCase()}-rankings.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+    return null;
+  } catch {
+    return null;
+  }
 }

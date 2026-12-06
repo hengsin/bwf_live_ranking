@@ -1,6 +1,7 @@
 import { Menu, RefreshCw } from 'lucide-react';
 import { DISCIPLINES } from '../types/rankings';
 import type { DisciplineCode, RankingMode, WorkspaceView } from '../types/rankings';
+import { ShuttleMark } from './ShuttleMark';
 
 interface TopBarProps {
   activeDiscipline: DisciplineCode;
@@ -28,51 +29,46 @@ export function TopBar({
     activeView === 'watchlist'
       ? 'Watchlist'
       : activeView === 'compare'
-        ? 'Head-to-Head'
+        ? 'Head-to-head'
         : rankingMode === 'live'
-          ? 'Live Calculated Rankings'
+          ? 'Live calculated rankings'
           : rankingMode === 'world'
-            ? 'Official BWF Rankings'
-            : 'World Tour Finals Race';
+            ? 'Official BWF rankings'
+            : 'World Tour Finals race';
 
   const breadcrumbLeaf =
-    activeView === 'watchlist' ? 'Saved Players' : disciplineInfo.label;
+    activeView === 'watchlist' ? 'Saved players' : disciplineInfo.label;
 
   if (isMobile) {
     const mobileTitle =
       activeView === 'watchlist'
         ? 'Watchlist'
         : activeView === 'compare'
-          ? `Head-to-Head · ${disciplineInfo.shortLabel}`
+          ? `Head-to-head (${disciplineInfo.shortLabel})`
           : disciplineInfo.label;
 
     return (
-      <header className="sticky top-0 z-20 bg-white/90 dark:bg-[#111522]/90 backdrop-blur-md border-b border-slate-200 dark:border-[#222a3f] pt-safe px-safe transition-colors">
-        <div className="h-[52px] px-3 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-20 bg-[var(--surface-panel)]/94 backdrop-blur-md border-b border-[var(--border-subtle)] pt-safe px-safe transition-colors duration-150">
+        <div className="h-[54px] px-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={onOpenMobileMenu}
               aria-label="Open navigation menu"
-              className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-slate-700 dark:text-slate-300 active:bg-[#eef2ff] dark:active:bg-[#1a2236] rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
+              className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-[var(--text-secondary)] active:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
 
             <div className="flex items-center gap-2 min-w-0">
-              <img
-                src="./brand-icon.png?v=3"
-                alt=""
-                aria-hidden="true"
-                className="h-6 w-6 rounded-md object-cover ring-1 ring-slate-900/10 dark:ring-white/15 shadow-2xs shrink-0"
-              />
-              <span className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0">
+              <ShuttleMark className="h-6 w-6 shrink-0" />
+              <span className="font-display text-xl font-extrabold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0">
                 ShuttleRank
               </span>
-              <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">
+              <span className="text-[var(--border-strong)] shrink-0" aria-hidden="true">
                 /
               </span>
-              <span className="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate">
+              <span className="text-label font-semibold text-[var(--text-secondary)] truncate">
                 {mobileTitle}
               </span>
             </div>
@@ -83,9 +79,10 @@ export function TopBar({
             onClick={onRefresh}
             disabled={isRefreshing}
             aria-label={isRefreshing ? 'Syncing live data' : 'Refresh live data'}
-            className="min-h-[44px] min-w-[44px] -mr-1 inline-flex items-center justify-center text-indigo-600 dark:text-cyan-400 active:bg-indigo-600/10 dark:active:bg-cyan-400/15 disabled:opacity-50 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
+            className="min-h-[44px] min-w-[44px] -mr-1 inline-flex items-center justify-center text-[var(--accent-court)] active:bg-[var(--accent-court-soft)] disabled:opacity-50 rounded-lg transition-colors duration-150 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
           >
             <RefreshCw
+              aria-hidden="true"
               className={`h-5 w-5 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}
             />
           </button>
@@ -95,29 +92,29 @@ export function TopBar({
   }
 
   return (
-    <header className="sticky top-0 z-20 bg-white/90 dark:bg-[#111522]/90 backdrop-blur-md border-b border-slate-200 dark:border-[#222a3f] pt-safe px-safe transition-colors">
+    <header className="sticky top-0 z-20 bg-[var(--surface-panel)]/94 backdrop-blur-md border-b border-[var(--border-subtle)] pt-safe px-safe transition-colors duration-150">
       <div className="h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-8">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open navigation menu"
-            className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-[#eef2ff] dark:hover:bg-[#1a2236] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
+            className="lg:hidden min-h-[40px] min-w-[40px] -ml-2 inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
           >
-            <Menu className="h-5 w-5" />
+            <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
 
           <nav
             aria-label="Breadcrumb"
-            className="flex items-center gap-2 text-sm min-w-0"
+            className="flex items-center gap-2 text-label min-w-0"
           >
-            <span className="text-slate-500 dark:text-slate-400 truncate whitespace-nowrap">
+            <span className="text-[var(--text-muted)] truncate whitespace-nowrap">
               {sectionTitle}
             </span>
-            <span className="text-slate-300 dark:text-slate-600 shrink-0" aria-hidden="true">
+            <span className="text-[var(--border-strong)] shrink-0" aria-hidden="true">
               /
             </span>
-            <span className="font-semibold text-slate-900 dark:text-slate-50 truncate whitespace-nowrap">
+            <span className="font-semibold text-[var(--text-primary)] truncate whitespace-nowrap">
               {breadcrumbLeaf}
             </span>
           </nav>
@@ -128,12 +125,13 @@ export function TopBar({
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 dark:focus-visible:ring-offset-[#111522]"
+            className="inline-flex items-center gap-2 px-4 py-2 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
           >
             <RefreshCw
+              aria-hidden="true"
               className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}
             />
-            <span>{isRefreshing ? 'Syncing...' : 'Refresh Live Data'}</span>
+            <span>{isRefreshing ? 'Syncing...' : 'Refresh live data'}</span>
           </button>
         </div>
       </div>

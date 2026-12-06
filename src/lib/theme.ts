@@ -4,8 +4,8 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'bwf:color-scheme:v1';
-export const LIGHT_THEME_COLOR = '#f5f7fb';
-export const DARK_THEME_COLOR = '#090b12';
+export const LIGHT_THEME_COLOR = '#f4f6f4';
+export const DARK_THEME_COLOR = '#0a110e';
 
 const listeners = new Set<() => void>();
 

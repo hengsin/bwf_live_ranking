@@ -1,7 +1,9 @@
+import { useEffect, useRef } from 'react';
 import { Scale, Star, Trophy, X } from 'lucide-react';
 import { DISCIPLINES } from '../types/rankings';
 import type { DisciplineCode, WorkspaceView } from '../types/rankings';
 import { formatRelativeTime } from '../utils/countries';
+import { ShuttleMark } from './ShuttleMark';
 import { ThemeSelector } from './ThemeSelector';
 
 interface SidebarProps {
@@ -27,25 +29,65 @@ export function Sidebar({
   onSelectDiscipline,
   onSelectView,
 }: SidebarProps) {
+  const mobileDialogRef = useRef<HTMLDialogElement | null>(null);
+  const mobilePanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const dialog = mobileDialogRef.current;
+    if (!dialog) return;
+
+    if (mobileOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!mobileOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [mobileOpen]);
+
+  // Fallback light-dismiss for browsers without native <dialog closedby="any">
+  useEffect(() => {
+    const dialog = mobileDialogRef.current;
+    if (!dialog || !mobileOpen || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const panel = mobilePanelRef.current;
+      if (!panel) return false;
+      const r = panel.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [mobileOpen]);
+
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-white dark:bg-[#111522] border-r border-slate-200 dark:border-[#222a3f] pt-safe pb-safe transition-colors">
-      {/* Brand Zone: Single-line wordmark */}
-      <div className="flex h-16 items-center justify-between px-5 sm:px-6 border-b border-slate-200 dark:border-[#222a3f] shrink-0">
+    <div className="flex h-full flex-col bg-[var(--surface-panel)] border-r border-[var(--border-subtle)] pt-safe pb-safe transition-colors duration-150">
+      {/* Brand Zone: Single-line architectural wordmark */}
+      <div className="flex h-16 items-center justify-between px-5 sm:px-6 border-b border-[var(--border-subtle)] shrink-0">
         <button
           type="button"
           onClick={() => {
             onSelectView('rankings');
             onCloseMobile();
           }}
-          className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 rounded"
+          className="flex items-center gap-2.5 text-left rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
         >
-          <img
-            src="./brand-icon.png?v=3"
-            alt=""
-            aria-hidden="true"
-            className="h-7 w-7 rounded-lg object-cover ring-1 ring-slate-900/10 dark:ring-white/15 shadow-xs shrink-0"
-          />
-          <span className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0">
+          <ShuttleMark className="h-7 w-7 shrink-0" />
+          <span className="font-display text-2xl font-extrabold tracking-[-0.02em] text-[var(--text-primary)] whitespace-nowrap shrink-0">
             ShuttleRank
           </span>
         </button>
@@ -54,9 +96,9 @@ export function Sidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation menu"
-          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400"
+          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -64,10 +106,10 @@ export function Sidebar({
       <div className="flex-1 overflow-y-auto px-4 py-5 space-y-7">
         {/* Disciplines */}
         <div>
-          <p className="px-3 mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-            BWF Disciplines
+          <p className="px-3 mb-2 text-label font-semibold text-[var(--text-muted)]">
+            BWF disciplines
           </p>
-          <nav aria-label="BWF Disciplines" className="space-y-0.5">
+          <nav aria-label="BWF disciplines" className="space-y-0.5">
             {DISCIPLINES.map((disc) => {
               const isSelected = activeDiscipline === disc.code && activeView === 'rankings';
               const isDisciplineContext = activeDiscipline === disc.code;
@@ -75,25 +117,32 @@ export function Sidebar({
                 <button
                   key={disc.code}
                   type="button"
+                  aria-current={isSelected ? 'page' : undefined}
                   onClick={() => {
                     onSelectDiscipline(disc.code);
                     onSelectView('rankings');
                     onCloseMobile();
                   }}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+                  className={`relative w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-body font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                     isSelected
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-1 dark:ring-inset dark:ring-indigo-400/40'
+                      ? 'bg-[var(--accent-court-soft)] text-[var(--accent-court-ink)] font-semibold'
                       : isDisciplineContext
-                        ? 'bg-[#eef2ff] text-indigo-900 dark:bg-[#161c2d] dark:text-slate-100'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-[#eef2ff] hover:text-slate-900 dark:hover:bg-[#1a2236] dark:hover:text-slate-50'
+                        ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                   }`}
                 >
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-court)]"
+                    />
+                  )}
                   <span className="truncate">{disc.label}</span>
                   <span
-                    className={`font-mono text-xs tabular-nums shrink-0 ml-2 ${
+                    className={`tabular-nums text-label font-semibold shrink-0 ml-2 ${
                       isSelected
-                        ? 'text-indigo-100 dark:text-cyan-300'
-                        : 'text-slate-400 dark:text-slate-500'
+                        ? 'text-[var(--accent-court-ink)]'
+                        : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {disc.shortLabel}
@@ -106,50 +155,64 @@ export function Sidebar({
 
         {/* Workspace Views */}
         <div>
-          <p className="px-3 mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+          <p className="px-3 mb-2 text-label font-semibold text-[var(--text-muted)]">
             Analysis
           </p>
-          <nav aria-label="Analysis Views" className="space-y-0.5">
+          <nav aria-label="Analysis views" className="space-y-0.5">
             <button
               type="button"
+              aria-current={activeView === 'rankings' ? 'page' : undefined}
               onClick={() => {
                 onSelectView('rankings');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+              className={`relative w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-body font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                 activeView === 'rankings'
-                  ? 'text-indigo-700 bg-indigo-600/[0.08] ring-1 ring-inset ring-indigo-600/25 dark:text-indigo-300 dark:bg-indigo-400/15 dark:ring-indigo-400/35'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#eef2ff] hover:text-slate-900 dark:hover:bg-[#1a2236] dark:hover:text-slate-50'
+                  ? 'bg-[var(--accent-court-soft)] text-[var(--accent-court-ink)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
+              {activeView === 'rankings' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-court)]"
+                />
+              )}
               <span className="flex items-center gap-2.5">
-                <Trophy className="h-4 w-4 shrink-0" />
-                <span>Live Standings</span>
+                <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Live standings</span>
               </span>
             </button>
 
             <button
               type="button"
+              aria-current={activeView === 'compare' ? 'page' : undefined}
               onClick={() => {
                 onSelectView('compare');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+              className={`relative w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-body font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                 activeView === 'compare'
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-1 dark:ring-inset dark:ring-indigo-400/40'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#eef2ff] hover:text-slate-900 dark:hover:bg-[#1a2236] dark:hover:text-slate-50'
+                  ? 'bg-[var(--accent-court-soft)] text-[var(--accent-court-ink)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
+              {activeView === 'compare' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-court)]"
+                />
+              )}
               <span className="flex items-center gap-2.5">
-                <Scale className="h-4 w-4 shrink-0" />
-                <span>Head-to-Head</span>
+                <Scale className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Head-to-head</span>
               </span>
               {compareCount > 0 && (
                 <span
-                  className={`font-mono text-xs tabular-nums ${
+                  className={`tabular-nums text-label font-semibold ${
                     activeView === 'compare'
-                      ? 'text-indigo-100 dark:text-cyan-300'
-                      : 'text-slate-500 dark:text-slate-400'
+                      ? 'text-[var(--accent-court-ink)]'
+                      : 'text-[var(--text-muted)]'
                   }`}
                 >
                   {compareCount}/2
@@ -159,25 +222,32 @@ export function Sidebar({
 
             <button
               type="button"
+              aria-current={activeView === 'watchlist' ? 'page' : undefined}
               onClick={() => {
                 onSelectView('watchlist');
                 onCloseMobile();
               }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:focus-visible:ring-indigo-400 ${
+              className={`relative w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-body font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                 activeView === 'watchlist'
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-1 dark:ring-inset dark:ring-indigo-400/40'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#eef2ff] hover:text-slate-900 dark:hover:bg-[#1a2236] dark:hover:text-slate-50'
+                  ? 'bg-[var(--accent-court-soft)] text-[var(--accent-court-ink)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
+              {activeView === 'watchlist' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-court)]"
+                />
+              )}
               <span className="flex items-center gap-2.5">
-                <Star className="h-4 w-4 shrink-0" />
+                <Star className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Watchlist</span>
               </span>
               <span
-                className={`font-mono text-xs tabular-nums ${
+                className={`tabular-nums text-label font-semibold ${
                   activeView === 'watchlist'
-                    ? 'text-indigo-100 dark:text-cyan-300'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'text-[var(--accent-court-ink)]'
+                    : 'text-[var(--text-muted)]'
                 }`}
               >
                 {watchlistCount}
@@ -188,13 +258,13 @@ export function Sidebar({
       </div>
 
       {/* Appearance Switcher & Quiet Data Provenance Footer */}
-      <div className="px-4 sm:px-5 py-4 border-t border-slate-200 dark:border-[#222a3f] text-xs text-slate-500 dark:text-slate-400 space-y-3.5 shrink-0">
+      <div className="px-4 sm:px-5 py-4 border-t border-[var(--border-subtle)] text-label text-[var(--text-muted)] space-y-3.5 shrink-0">
         <ThemeSelector />
 
-        <div className="pt-3 border-t border-slate-200/80 dark:border-[#222a3f]">
+        <div className="pt-3 border-t border-[var(--border-subtle)]">
           <div className="flex items-center justify-between gap-2">
-            <span>BWF Live Feed</span>
-            <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+            <span>BWF live feed</span>
+            <span className="tabular-nums font-medium text-[var(--text-secondary)]">
               {lastUpdatedAt ? formatRelativeTime(lastUpdatedAt) : 'Syncing'}
             </span>
           </div>
@@ -210,18 +280,23 @@ export function Sidebar({
         {sidebarContent}
       </aside>
 
-      {/* Mobile Drawer Overlay */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
-          <div
-            className="fixed inset-0 bg-slate-950/60 dark:bg-black/70 backdrop-blur-[2px] transition-opacity"
-            onClick={onCloseMobile}
-          />
-          <div className="fixed inset-y-0 left-0 w-72 max-w-[85vw] shadow-xl">
-            {sidebarContent}
-          </div>
+      {/* Mobile Native Modal Drawer */}
+      <dialog
+        ref={mobileDialogRef}
+        aria-label="Navigation menu"
+        onClose={() => {
+          if (mobileOpen) onCloseMobile();
+        }}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="court-dialog lg:hidden fixed inset-0 h-dvh w-full m-0 items-stretch justify-start"
+      >
+        <div
+          ref={mobilePanelRef}
+          className="h-full w-72 max-w-[85vw] shadow-xl"
+        >
+          {sidebarContent}
         </div>
-      )}
+      </dialog>
     </>
   );
 }
