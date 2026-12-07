@@ -1099,12 +1099,16 @@ export default function App() {
         <footer
           className={`w-full max-w-[1280px] mx-auto px-safe ${
             isMobile
-              ? 'px-3 pb-mobile-nav pt-1'
+              ? 'px-3 pb-mobile-nav pt-2'
               : 'px-4 sm:px-6 lg:px-8 pb-6 pt-2'
           }`}
         >
-          <div className="flex justify-end">
-            <span className="tabular-nums text-compact text-[var(--text-muted)] select-none">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-compact text-[var(--text-muted)]">
+            <p className="leading-relaxed">
+              This is an independent, unofficial fan project and is not affiliated with, endorsed, or
+              sponsored by the Badminton World Federation (BWF).
+            </p>
+            <span className="tabular-nums shrink-0 self-end sm:self-auto select-none">
               v{__APP_VERSION__}
             </span>
           </div>
