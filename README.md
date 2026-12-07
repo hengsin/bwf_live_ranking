@@ -152,8 +152,8 @@ endpoints to force an upstream fetch.
 Rankings and tournament data are fetched server-side from public sources such as
 the BWF tournament calendar and ranking pages, Badonavi ranking pages, and
 Wikipedia/Wikidata. All fetched data is cached in memory to keep upstream
-requests reasonable. This project is not affiliated with or endorsed by the BWF;
-rankings are unofficial and provided for informational purposes only.
+requests reasonable. Rankings are unofficial and provided for informational
+purposes only.
 
 ## Scripts
 
@@ -219,6 +219,10 @@ npm run build:android:aab           # Play Store AAB -> release/android/shuttler
 Compiling `.apk`/`.aab` packages locally requires **JDK 21** (required by Capacitor 8) and the **Android SDK** (`ANDROID_HOME` set, or Android Studio installed). To test in an emulator or on a device without setting up a release keystore, use `npm run build:android:apk` (automatically signed with the Android debug certificate).
 
 To sign `build:android:apk:release` / `build:android:aab`, create a keystore (`keytool -genkeypair -v -keystore shuttlerank-release.keystore -alias shuttlerank -keyalg RSA -keysize 2048 -validity 10000`) and either add a gitignored `android-signing.properties` file in the repo root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or export `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. To open and sign in Android Studio instead, run `npx cap open android`.
+
+## Disclaimer
+
+This is an independent, unofficial fan project and is not affiliated with, endorsed, or sponsored by the Badminton World Federation (BWF).
 
 ## License
 
