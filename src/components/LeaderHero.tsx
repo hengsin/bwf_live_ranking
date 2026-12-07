@@ -8,11 +8,8 @@ import type {
   RankingMode,
   RankingSummary,
 } from '../types/rankings';
-import {
-  formatPeakDate,
-  formatPoints,
-  getCountryDisplayName,
-} from '../utils/countries';
+import { formatPoints } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 
 interface LeaderHeroProps {
@@ -36,10 +33,19 @@ export function LeaderHero({
   loading,
   onInspectPlayer,
 }: LeaderHeroProps) {
+  const {
+    t,
+    getDisciplineLabel,
+    getCountryName,
+    formatPeakDate,
+    translateWeekLabel,
+  } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
 
   const disciplineInfo =
     DISCIPLINES.find((d) => d.code === discipline) ?? DISCIPLINES[0];
+  const disciplineLabel = getDisciplineLabel(disciplineInfo.code);
+  const localizedWeekLabel = translateWeekLabel(weekLabel);
 
   const leader = summary?.leader ?? null;
   const runnerUp = summary?.runnerUp ?? null;
@@ -57,13 +63,13 @@ export function LeaderHero({
   const isPointsMode = mode === 'live' || mode === 'world';
   const modeTitle =
     mode === 'live'
-      ? 'Live projected #1'
+      ? t('hero.mode.live')
       : mode === 'world'
-        ? 'World #1'
-        : 'World Tour race #1';
+        ? t('hero.mode.world')
+        : t('hero.mode.race');
 
   return (
-    <section aria-label="Discipline leader summary" className="space-y-3 sm:space-y-4">
+    <section aria-label={t('hero.sectionAria')} className="space-y-3 sm:space-y-4">
       {/* Architectural Court-Side Leader Stage (starts directly with <h1>, zero eyebrow) */}
       <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#08120e] min-h-[164px] sm:min-h-[212px]">
         {/* Crisp Court-Viridian Top Accent Line */}
@@ -75,7 +81,7 @@ export function LeaderHero({
         {!imageFailed ? (
           <img
             src={heroArenaImg}
-            alt="Championship badminton court with players competing over the net"
+            alt={t('hero.arenaAlt')}
             onError={() => setImageFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
           />
@@ -110,7 +116,7 @@ export function LeaderHero({
                       size="sm"
                       onDark
                     />
-                    <span>{getCountryDisplayName(leader.countryCode, leader.countryName)}</span>
+                    <span>{getCountryName(leader.countryCode, leader.countryName)}</span>
                   </span>
                   <span className="text-white/40" aria-hidden="true">·</span>
                   <span className="text-[#5ae4b3] font-semibold text-label">
@@ -118,13 +124,13 @@ export function LeaderHero({
                   </span>
                   <span className="text-white/40" aria-hidden="true">·</span>
                   <span className="text-label text-[#d3e0d9]">
-                    {disciplineInfo.label}
+                    {disciplineLabel}
                   </span>
                   {leadMargin !== null && isPointsMode && (
                     <>
                       <span className="text-white/40" aria-hidden="true">·</span>
                       <span className="tabular-nums text-label font-semibold text-[#5ae4b3]">
-                        +{formatPoints(leadMargin)} pts over #2
+                        {t('hero.leadMargin', { points: formatPoints(leadMargin) })}
                       </span>
                     </>
                   )}
@@ -132,19 +138,23 @@ export function LeaderHero({
                     <>
                       <span className="text-white/40" aria-hidden="true">·</span>
                       <span className="tabular-nums text-label font-semibold text-[#5ae4b3]">
-                        {leader.seasonTitles} titles, {leader.seasonFinals} finals, {leader.seasonSemis} semis
+                        {t('hero.raceRecord', {
+                          titles: leader.seasonTitles,
+                          finals: leader.seasonFinals,
+                          semis: leader.seasonSemis,
+                        })}
                       </span>
                     </>
                   )}
                 </div>
 
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-[#b6c9bf] tabular-nums">
-                  <span>{weekLabel}</span>
+                  <span>{localizedWeekLabel}</span>
                   {totalRankedCount > 0 && isPointsMode && (
                     <>
                       <span className="hidden sm:inline text-white/35" aria-hidden="true">·</span>
                       <span className="hidden sm:inline">
-                        {formatPoints(totalRankedCount)} ranked
+                        {t('hero.rankedCount', { count: formatPoints(totalRankedCount) })}
                       </span>
                     </>
                   )}
@@ -152,7 +162,10 @@ export function LeaderHero({
                     <>
                       <span className="hidden sm:inline text-white/35" aria-hidden="true">·</span>
                       <span className="hidden sm:inline">
-                        Career peak #{leader.peakRank ?? 1} ({formatPeakDate(leader.peakDate)})
+                        {t('hero.careerPeak', {
+                          rank: leader.peakRank ?? 1,
+                          date: formatPeakDate(leader.peakDate),
+                        })}
                       </span>
                     </>
                   )}
@@ -161,10 +174,10 @@ export function LeaderHero({
             ) : (
               <>
                 <h1 className="font-display text-[clamp(2.125rem,4.2vw,3.35rem)] font-extrabold tracking-[-0.025em] text-white leading-[0.96]">
-                  {disciplineInfo.label} rankings
+                  {t('hero.fallbackTitle', { discipline: disciplineLabel })}
                 </h1>
                 <p className="text-label text-[#b6c9bf] tabular-nums">
-                  {weekLabel}
+                  {localizedWeekLabel}
                 </p>
               </>
             )}
@@ -175,10 +188,10 @@ export function LeaderHero({
               <div className="text-left lg:text-right">
                 <p className="text-label text-[#c3d2ca]">
                   {mode === 'live'
-                    ? 'Live projected points'
+                    ? t('hero.pointsLabel.live')
                     : mode === 'world' || leader.points > 0
-                      ? 'Official ranking points'
-                      : '2026 World Tour titles'}
+                      ? t('hero.pointsLabel.official')
+                      : t('hero.pointsLabel.titles')}
                 </p>
                 <p className="font-display text-[clamp(2rem,3.4vw,2.75rem)] font-extrabold tabular-nums text-white leading-none tracking-[-0.02em] mt-1">
                   {leader.points > 0 ? formatPoints(leader.points) : leader.seasonTitles}
@@ -189,7 +202,7 @@ export function LeaderHero({
                 onClick={() => onInspectPlayer(leader)}
                 className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[38px] px-4 py-2 text-label font-semibold text-[#062017] bg-[#2bd498] hover:bg-[#4be0ac] active:bg-[#23bc85] rounded-lg transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
-                <span>Inspect dossier</span>
+                <span>{t('hero.inspectDossier')}</span>
                 <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
@@ -202,10 +215,10 @@ export function LeaderHero({
         <div className="bg-[var(--surface-panel)] p-3.5 sm:p-5 min-w-0">
           <p className="text-label font-medium text-[var(--text-muted)] truncate">
             {mode === 'live'
-              ? 'Active this week'
+              ? t('hero.stat1.live')
               : mode === 'world'
-                ? 'Total ranked pool'
-                : 'Qualified Top 8'}
+                ? t('hero.stat1.world')
+                : t('hero.stat1.race')}
           </p>
           {loading && !summary ? (
             <div className="mt-2 h-6 w-24 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -215,7 +228,7 @@ export function LeaderHero({
                 {formatPoints(activePlayersCount)}
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)] truncate">
-                Across {activeTournamentsCount} graded events
+                {t('hero.stat1.liveSub', { count: activeTournamentsCount })}
               </p>
             </>
           ) : mode === 'world' ? (
@@ -224,7 +237,7 @@ export function LeaderHero({
                 {formatPoints(totalRankedCount)}
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)] truncate">
-                Official {disciplineInfo.shortLabel} entries
+                {t('hero.stat1.worldSub', { code: disciplineInfo.shortLabel })}
               </p>
             </>
           ) : (
@@ -233,7 +246,7 @@ export function LeaderHero({
                 {summary?.qualifiedCount ?? 0} / 8
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)] truncate">
-                Confirmed Finals spots
+                {t('hero.stat1.raceSub')}
               </p>
             </>
           )}
@@ -241,7 +254,7 @@ export function LeaderHero({
 
         <div className="bg-[var(--surface-panel)] p-3.5 sm:p-5 min-w-0">
           <p className="text-label font-medium text-[var(--text-muted)] truncate">
-            {isPointsMode ? 'Top 10 cutoff' : '2026 title leader'}
+            {isPointsMode ? t('hero.stat2.points') : t('hero.stat2.race')}
           </p>
           {loading && !summary ? (
             <div className="mt-2 h-6 w-24 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -251,7 +264,7 @@ export function LeaderHero({
                 {tenth ? formatPoints(tenth.points) : '-'}
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)] truncate">
-                {tenth ? `#${tenth.rank} ${tenth.name}` : 'Minimum Top 10 threshold'}
+                {tenth ? `#${tenth.rank} ${tenth.name}` : t('hero.stat2.pointsFallback')}
               </p>
             </>
           ) : mostTitlesLeader ? (
@@ -260,7 +273,10 @@ export function LeaderHero({
                 {mostTitlesLeader.name}
               </p>
               <p className="mt-1 text-label font-semibold tabular-nums text-[var(--status-up)] truncate">
-                {mostTitlesLeader.seasonTitles} titles · {mostTitlesLeader.seasonFinals} finals
+                {t('hero.stat2.raceMeta', {
+                  titles: mostTitlesLeader.seasonTitles,
+                  finals: mostTitlesLeader.seasonFinals,
+                })}
               </p>
             </>
           ) : (
@@ -269,7 +285,7 @@ export function LeaderHero({
                 -
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)]">
-                Season titles tally
+                {t('hero.stat2.raceFallback')}
               </p>
             </>
           )}
@@ -278,10 +294,10 @@ export function LeaderHero({
         <div className="bg-[var(--surface-panel)] p-3.5 sm:p-5 min-w-0">
           <p className="text-label font-medium text-[var(--text-muted)] truncate">
             {mode === 'live'
-              ? 'Biggest live climber'
+              ? t('hero.stat3.live')
               : mode === 'world'
-                ? 'Biggest climber'
-                : 'At career-high rank'}
+                ? t('hero.stat3.world')
+                : t('hero.stat3.race')}
           </p>
           {loading && !summary ? (
             <div className="mt-2 h-6 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -291,7 +307,10 @@ export function LeaderHero({
                 {biggestClimber.name}
               </p>
               <p className="mt-1 text-label font-semibold tabular-nums text-[var(--status-up)] truncate">
-                +{biggestClimber.rankChange} spots · Now #{biggestClimber.rank}
+                {t('hero.stat3.climberMeta', {
+                  spots: biggestClimber.rankChange,
+                  rank: biggestClimber.rank,
+                })}
               </p>
             </>
           ) : (
@@ -300,7 +319,7 @@ export function LeaderHero({
                 {summary?.careerHighCount ?? 0}
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)] truncate">
-                Competitors at career peak
+                {t('hero.stat3.careerHighSub')}
               </p>
             </>
           )}
@@ -308,7 +327,7 @@ export function LeaderHero({
 
         <div className="bg-[var(--surface-panel)] p-3.5 sm:p-5 min-w-0">
           <p className="text-label font-medium text-[var(--text-muted)] truncate">
-            Leading nation (Top 50)
+            {t('hero.stat4.title')}
           </p>
           {loading && !leadingNation ? (
             <div className="mt-2 h-6 w-24 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -316,10 +335,15 @@ export function LeaderHero({
             <>
               <p className="mt-1 text-heading font-bold text-[var(--text-primary)] leading-tight flex items-center gap-2 min-w-0">
                 <CountryFlag code={leadingNation.code} name={leadingNation.name} size="md" />
-                <span className="truncate">{leadingNation.name}</span>
+                <span className="truncate">
+                  {getCountryName(leadingNation.code, leadingNation.name)}
+                </span>
               </p>
               <p className="mt-1 text-label tabular-nums text-[var(--text-muted)] truncate">
-                {leadingNation.count} in Top 50 ({leadingNation.code})
+                {t('hero.stat4.countMeta', {
+                  count: leadingNation.count,
+                  code: leadingNation.code,
+                })}
               </p>
             </>
           ) : (
@@ -328,7 +352,7 @@ export function LeaderHero({
                 -
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)]">
-                Awaiting live table
+                {t('hero.stat4.awaiting')}
               </p>
             </>
           )}

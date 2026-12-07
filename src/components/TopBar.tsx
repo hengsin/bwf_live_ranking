@@ -1,6 +1,7 @@
 import { Menu, RefreshCw } from 'lucide-react';
 import { DISCIPLINES } from '../types/rankings';
 import type { DisciplineCode, RankingMode, WorkspaceView } from '../types/rankings';
+import { useI18n } from '../lib/i18n';
 import { ShuttleMark } from './ShuttleMark';
 
 interface TopBarProps {
@@ -22,30 +23,32 @@ export function TopBar({
   onOpenMobileMenu,
   onRefresh,
 }: TopBarProps) {
+  const { t, getDisciplineLabel } = useI18n();
   const disciplineInfo =
     DISCIPLINES.find((d) => d.code === activeDiscipline) ?? DISCIPLINES[0];
+  const disciplineLabel = getDisciplineLabel(disciplineInfo.code);
 
   const sectionTitle =
     activeView === 'watchlist'
-      ? 'Watchlist'
+      ? t('topbar.watchlist')
       : activeView === 'compare'
-        ? 'Head-to-head'
+        ? t('topbar.headToHead')
         : rankingMode === 'live'
-          ? 'Live calculated rankings'
+          ? t('topbar.liveCalculated')
           : rankingMode === 'world'
-            ? 'Official BWF rankings'
-            : 'World Tour Finals race';
+            ? t('topbar.officialBwf')
+            : t('topbar.worldTourRace');
 
   const breadcrumbLeaf =
-    activeView === 'watchlist' ? 'Saved players' : disciplineInfo.label;
+    activeView === 'watchlist' ? t('topbar.savedPlayers') : disciplineLabel;
 
   if (isMobile) {
     const mobileTitle =
       activeView === 'watchlist'
-        ? 'Watchlist'
+        ? t('topbar.watchlist')
         : activeView === 'compare'
-          ? `Head-to-head (${disciplineInfo.shortLabel})`
-          : disciplineInfo.label;
+          ? t('topbar.headToHeadShort', { code: disciplineInfo.shortLabel })
+          : disciplineLabel;
 
     return (
       <header className="sticky top-0 z-20 bg-[var(--surface-panel)]/94 backdrop-blur-md border-b border-[var(--border-subtle)] pt-safe px-safe transition-colors duration-150">
@@ -54,7 +57,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenMobileMenu}
-              aria-label="Open navigation menu"
+              aria-label={t('topbar.openMenu')}
               className="min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-[var(--text-secondary)] active:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
@@ -78,7 +81,7 @@ export function TopBar({
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            aria-label={isRefreshing ? 'Syncing live data' : 'Refresh live data'}
+            aria-label={isRefreshing ? t('topbar.syncingLiveData') : t('topbar.refreshLiveData')}
             className="min-h-[44px] min-w-[44px] -mr-1 inline-flex items-center justify-center text-[var(--accent-court)] active:bg-[var(--accent-court-soft)] disabled:opacity-50 rounded-lg transition-colors duration-150 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
           >
             <RefreshCw
@@ -98,14 +101,14 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            aria-label="Open navigation menu"
+            aria-label={t('topbar.openMenu')}
             className="lg:hidden min-h-[40px] min-w-[40px] -ml-2 inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
 
           <nav
-            aria-label="Breadcrumb"
+            aria-label={t('topbar.breadcrumbAria')}
             className="flex items-center gap-2 text-label min-w-0"
           >
             <span className="text-[var(--text-muted)] truncate whitespace-nowrap">
@@ -131,7 +134,7 @@ export function TopBar({
               aria-hidden="true"
               className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}
             />
-            <span>{isRefreshing ? 'Syncing...' : 'Refresh live data'}</span>
+            <span>{isRefreshing ? t('topbar.syncing') : t('topbar.refreshLiveData')}</span>
           </button>
         </div>
       </div>

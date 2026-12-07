@@ -8,11 +8,10 @@ import type {
   RankedEntry,
 } from '../types/rankings';
 import {
-  formatPeakDate,
   formatPoints,
-  getCountryDisplayName,
   safeExternalHref,
 } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 import { apiFetch } from '../utils/apiFetch';
 
@@ -31,6 +30,7 @@ export function HeadToHeadView({
   onChangeSelectedIds,
   onChangeDiscipline,
 }: HeadToHeadViewProps) {
+  const { t, getDisciplineLabel, getCountryName, formatPeakDate } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
   const [h2h, setH2h] = useState<HeadToHeadResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -43,8 +43,7 @@ export function HeadToHeadView({
     entries.find((e) => e.id !== playerA?.id) ??
     null;
 
-  const disciplineInfo =
-    DISCIPLINES.find((d) => d.code === discipline) ?? DISCIPLINES[0];
+  const disciplineLabel = getDisciplineLabel(discipline);
 
   const fetchComparison = async (a: RankedEntry, b: RankedEntry, signal?: AbortSignal) => {
     setLoading(true);
@@ -63,13 +62,13 @@ export function HeadToHeadView({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Unable to fetch head-to-head record.');
+        throw new Error(data.error || t('h2h.fetchError'));
       }
       setH2h(data as HeadToHeadResponse);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(
-        err instanceof Error ? err.message : 'Unable to fetch head-to-head record.',
+        err instanceof Error ? err.message : t('h2h.fetchError'),
       );
     } finally {
       if (!signal?.aborted) {
@@ -95,7 +94,7 @@ export function HeadToHeadView({
   const maxDeepRuns = Math.max(deepRunsA, deepRunsB, 1);
 
   return (
-    <section aria-label="Head-to-head comparison" className="space-y-6">
+    <section aria-label={t('h2h.sectionAria')} className="space-y-6">
       {/* Compact Editorial Matchup Header (starts directly with <h1>, zero eyebrow) */}
       <div className="relative overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#08120e]">
         <div
@@ -105,7 +104,7 @@ export function HeadToHeadView({
         {!imageFailed ? (
           <img
             src={shuttleDetailImg}
-            alt="Tournament goose feather shuttlecock resting beside a badminton court line"
+            alt={t('h2h.shuttleAlt')}
             onError={() => setImageFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
           />
@@ -122,16 +121,16 @@ export function HeadToHeadView({
             <h1 className="font-display text-[clamp(2rem,3.8vw,3rem)] font-extrabold tracking-[-0.025em] text-white leading-[0.98]">
               {playerA && playerB
                 ? `${playerA.name} vs ${playerB.name}`
-                : 'Select two competitors to compare'}
+                : t('h2h.selectTwo')}
             </h1>
             <p className="text-label text-[#c3d2ca]">
-              Head-to-head comparison · {disciplineInfo.label}
+              {t('h2h.subtitle', { discipline: disciplineLabel })}
             </p>
           </div>
 
           <div
             role="tablist"
-            aria-label="Comparison discipline"
+            aria-label={t('h2h.disciplineAria')}
             className="grid grid-cols-5 sm:inline-flex items-center gap-1 bg-black/35 border border-white/15 p-1 rounded-lg backdrop-blur-xs w-full sm:w-auto sm:self-start"
           >
             {DISCIPLINES.map((d) => {
@@ -160,7 +159,7 @@ export function HeadToHeadView({
       {/* Player Selectors & Metric Comparison */}
       {entries.length < 2 ? (
         <div className="court-panel rounded-xl p-8 sm:p-10 text-center text-body text-[var(--text-muted)]">
-          Loading {disciplineInfo.label} standings to populate head-to-head selectors...
+          {t('h2h.loadingStandings', { discipline: disciplineLabel })}
         </div>
       ) : (
         playerA &&
@@ -174,7 +173,7 @@ export function HeadToHeadView({
                     htmlFor="compare-player-a"
                     className="block text-label font-semibold text-[var(--accent-court-ink)]"
                   >
-                    Competitor A
+                    {t('h2h.competitorA')}
                   </label>
                   <select
                     id="compare-player-a"
@@ -193,7 +192,7 @@ export function HeadToHeadView({
                 <button
                   type="button"
                   onClick={() => onChangeSelectedIds([playerB.id, playerA.id])}
-                  aria-label="Swap competitors"
+                  aria-label={t('h2h.swapAria')}
                   className="inline-flex items-center justify-center h-10 w-full sm:w-10 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                 >
                   <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
@@ -204,7 +203,7 @@ export function HeadToHeadView({
                     htmlFor="compare-player-b"
                     className="block text-label font-semibold text-[var(--accent-rival)]"
                   >
-                    Competitor B
+                    {t('h2h.competitorB')}
                   </label>
                   <select
                     id="compare-player-b"
@@ -231,21 +230,21 @@ export function HeadToHeadView({
                       size="sm"
                     />
                     <span className="truncate">
-                      {getCountryDisplayName(playerA.countryCode, playerA.countryName)}
+                      {getCountryName(playerA.countryCode, playerA.countryName)}
                     </span>
                   </p>
                   <p className="mt-1 font-display text-heading sm:text-2xl font-bold text-[var(--text-primary)] truncate">
                     {playerA.name}
                   </p>
                   <p className="mt-1 tabular-nums text-label text-[var(--accent-court-ink)] font-semibold truncate">
-                    Rank #{playerA.rank}
-                    {playerA.peakRank ? ` · Peak #${playerA.peakRank}` : ''}
+                    {t('h2h.rankMeta', { rank: playerA.rank })}
+                    {playerA.peakRank ? t('h2h.peakMeta', { rank: playerA.peakRank }) : ''}
                   </p>
                 </div>
                 <div className="p-3.5 sm:p-5 text-right min-w-0">
                   <p className="text-label text-[var(--text-muted)] flex items-center justify-end gap-1.5 min-w-0">
                     <span className="truncate">
-                      {getCountryDisplayName(playerB.countryCode, playerB.countryName)}
+                      {getCountryName(playerB.countryCode, playerB.countryName)}
                     </span>
                     <CountryFlag
                       code={playerB.countryCode}
@@ -257,8 +256,8 @@ export function HeadToHeadView({
                     {playerB.name}
                   </p>
                   <p className="mt-1 tabular-nums text-label text-[var(--accent-rival)] font-semibold truncate">
-                    Rank #{playerB.rank}
-                    {playerB.peakRank ? ` · Peak #${playerB.peakRank}` : ''}
+                    {t('h2h.rankMeta', { rank: playerB.rank })}
+                    {playerB.peakRank ? t('h2h.peakMeta', { rank: playerB.peakRank }) : ''}
                   </p>
                 </div>
               </div>
@@ -267,21 +266,21 @@ export function HeadToHeadView({
               <div className="p-5 space-y-5">
                 {[
                   {
-                    label: 'BWF ranking points',
+                    label: t('h2h.metric.points'),
                     valA: playerA.points > 0 ? formatPoints(playerA.points) : '-',
                     valB: playerB.points > 0 ? formatPoints(playerB.points) : '-',
                     pctA: Math.round((playerA.points / maxPoints) * 100),
                     pctB: Math.round((playerB.points / maxPoints) * 100),
                   },
                   {
-                    label: '2026 World Tour titles',
+                    label: t('h2h.metric.titles'),
                     valA: String(playerA.seasonTitles),
                     valB: String(playerB.seasonTitles),
                     pctA: Math.round((playerA.seasonTitles / maxTitles) * 100),
                     pctB: Math.round((playerB.seasonTitles / maxTitles) * 100),
                   },
                   {
-                    label: '2026 semifinal+ finishes',
+                    label: t('h2h.metric.deepRuns'),
                     valA: String(deepRunsA),
                     valB: String(deepRunsB),
                     pctA: Math.round((deepRunsA / maxDeepRuns) * 100),
@@ -319,13 +318,13 @@ export function HeadToHeadView({
                 {/* Career Peak Dates */}
                 <div className="pt-4 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-4 text-label text-[var(--text-muted)]">
                   <div>
-                    <span>Peak date: </span>
+                    <span>{t('h2h.peakDate')}</span>
                     <span className="tabular-nums font-semibold text-[var(--text-primary)]">
                       {playerA.peakDate ? formatPeakDate(playerA.peakDate) : '-'}
                     </span>
                   </div>
                   <div className="text-right">
-                    <span>Peak date: </span>
+                    <span>{t('h2h.peakDate')}</span>
                     <span className="tabular-nums font-semibold text-[var(--text-primary)]">
                       {playerB.peakDate ? formatPeakDate(playerB.peakDate) : '-'}
                     </span>
@@ -338,7 +337,7 @@ export function HeadToHeadView({
             <div className="lg:col-span-5 court-panel rounded-xl p-5 space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-body font-bold text-[var(--text-primary)]">
-                  Matchup overview
+                  {t('h2h.matchupOverview')}
                 </h2>
                 <button
                   type="button"
@@ -350,7 +349,7 @@ export function HeadToHeadView({
                     aria-hidden="true"
                     className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
                   />
-                  <span>Reload</span>
+                  <span>{t('h2h.reload')}</span>
                 </button>
               </div>
 
@@ -374,7 +373,7 @@ export function HeadToHeadView({
                 <div className="space-y-5">
                   <div>
                     <p className="text-label text-[var(--text-muted)]">
-                      Head-to-head snapshot
+                      {t('h2h.snapshot')}
                     </p>
                     <p className="mt-1 font-display text-heading sm:text-2xl font-bold text-[var(--text-primary)]">
                       {h2h.overallRecord}
@@ -388,7 +387,7 @@ export function HeadToHeadView({
                   {h2h.recentMeetings.length > 0 && (
                     <div className="space-y-2">
                       <h3 className="text-label font-semibold text-[var(--text-muted)]">
-                        Recent tour encounters
+                        {t('h2h.recentEncounters')}
                       </h3>
                       <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                         {h2h.recentMeetings.map((m, idx) => (
@@ -405,7 +404,7 @@ export function HeadToHeadView({
                               </span>
                             </div>
                             <div className="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
-                              <span className="truncate">Winner: {m.winner}</span>
+                              <span className="truncate">{t('h2h.winner', { name: m.winner })}</span>
                               <span className="tabular-nums font-semibold text-[var(--text-primary)] shrink-0">
                                 {m.score}
                               </span>
@@ -418,7 +417,7 @@ export function HeadToHeadView({
 
                   {h2h.sources.length > 0 && (
                     <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
-                      <p className="text-compact text-[var(--text-muted)]">Sources</p>
+                      <p className="text-compact text-[var(--text-muted)]">{t('h2h.sources')}</p>
                       <div className="flex flex-wrap gap-x-3 gap-y-1">
                         {h2h.sources.slice(0, 3).map((src) => {
                           const href = safeExternalHref(src.uri);

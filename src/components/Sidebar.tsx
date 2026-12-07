@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Scale, Star, Trophy, X } from 'lucide-react';
 import { DISCIPLINES } from '../types/rankings';
 import type { DisciplineCode, WorkspaceView } from '../types/rankings';
-import { formatRelativeTime } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
+import { LanguageSelector } from './LanguageSelector';
 import { ShuttleMark } from './ShuttleMark';
 import { ThemeSelector } from './ThemeSelector';
 
@@ -29,6 +30,7 @@ export function Sidebar({
   onSelectDiscipline,
   onSelectView,
 }: SidebarProps) {
+  const { t, getDisciplineLabel, formatRelativeTime } = useI18n();
   const mobileDialogRef = useRef<HTMLDialogElement | null>(null);
   const mobilePanelRef = useRef<HTMLDivElement | null>(null);
 
@@ -95,7 +97,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          aria-label="Close navigation menu"
+          aria-label={t('sidebar.closeMenu')}
           className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
         >
           <X className="h-5 w-5" aria-hidden="true" />
@@ -107,9 +109,9 @@ export function Sidebar({
         {/* Disciplines */}
         <div>
           <p className="px-3 mb-2 text-label font-semibold text-[var(--text-muted)]">
-            BWF disciplines
+            {t('sidebar.disciplines')}
           </p>
-          <nav aria-label="BWF disciplines" className="space-y-0.5">
+          <nav aria-label={t('sidebar.disciplinesAria')} className="space-y-0.5">
             {DISCIPLINES.map((disc) => {
               const isSelected = activeDiscipline === disc.code && activeView === 'rankings';
               const isDisciplineContext = activeDiscipline === disc.code;
@@ -137,7 +139,7 @@ export function Sidebar({
                       className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent-court)]"
                     />
                   )}
-                  <span className="truncate">{disc.label}</span>
+                  <span className="truncate">{getDisciplineLabel(disc.code)}</span>
                   <span
                     className={`tabular-nums text-label font-semibold shrink-0 ml-2 ${
                       isSelected
@@ -156,9 +158,9 @@ export function Sidebar({
         {/* Workspace Views */}
         <div>
           <p className="px-3 mb-2 text-label font-semibold text-[var(--text-muted)]">
-            Analysis
+            {t('sidebar.analysis')}
           </p>
-          <nav aria-label="Analysis views" className="space-y-0.5">
+          <nav aria-label={t('sidebar.analysisAria')} className="space-y-0.5">
             <button
               type="button"
               aria-current={activeView === 'rankings' ? 'page' : undefined}
@@ -180,7 +182,7 @@ export function Sidebar({
               )}
               <span className="flex items-center gap-2.5">
                 <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Live standings</span>
+                <span>{t('sidebar.liveStandings')}</span>
               </span>
             </button>
 
@@ -205,7 +207,7 @@ export function Sidebar({
               )}
               <span className="flex items-center gap-2.5">
                 <Scale className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Head-to-head</span>
+                <span>{t('sidebar.headToHead')}</span>
               </span>
               {compareCount > 0 && (
                 <span
@@ -241,7 +243,7 @@ export function Sidebar({
               )}
               <span className="flex items-center gap-2.5">
                 <Star className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Watchlist</span>
+                <span>{t('sidebar.watchlist')}</span>
               </span>
               <span
                 className={`tabular-nums text-label font-semibold ${
@@ -257,15 +259,16 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Appearance Switcher & Quiet Data Provenance Footer */}
-      <div className="px-4 sm:px-5 py-4 border-t border-[var(--border-subtle)] text-label text-[var(--text-muted)] space-y-3.5 shrink-0">
+      {/* Language, Appearance Switcher & Quiet Data Provenance Footer */}
+      <div className="px-4 sm:px-5 py-4 border-t border-[var(--border-subtle)] text-label text-[var(--text-muted)] space-y-2.5 shrink-0">
+        <LanguageSelector />
         <ThemeSelector />
 
-        <div className="pt-3 border-t border-[var(--border-subtle)]">
+        <div className="pt-2.5 border-t border-[var(--border-subtle)]">
           <div className="flex items-center justify-between gap-2">
-            <span>BWF live feed</span>
+            <span>{t('sidebar.liveFeed')}</span>
             <span className="tabular-nums font-medium text-[var(--text-secondary)]">
-              {lastUpdatedAt ? formatRelativeTime(lastUpdatedAt) : 'Syncing'}
+              {lastUpdatedAt ? formatRelativeTime(lastUpdatedAt) : t('sidebar.syncing')}
             </span>
           </div>
         </div>
@@ -283,7 +286,7 @@ export function Sidebar({
       {/* Mobile Native Modal Drawer */}
       <dialog
         ref={mobileDialogRef}
-        aria-label="Navigation menu"
+        aria-label={t('sidebar.navMenuAria')}
         onClose={() => {
           if (mobileOpen) onCloseMobile();
         }}

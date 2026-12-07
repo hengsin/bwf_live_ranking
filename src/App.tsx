@@ -34,6 +34,7 @@ import {
   isChromeExtensionContext,
 } from './utils/apiFetch';
 import { useMobileLayout } from './utils/platform';
+import { useI18n } from './lib/i18n';
 
 const WATCHLIST_STORAGE_KEY = 'shuttlerank_bwf_watchlist_v1';
 const PAGE_SIZE_STORAGE_KEY = 'shuttlerank_bwf_pagesize_v1';
@@ -61,6 +62,7 @@ function loadInitialPageSize(): number {
 
 export default function App() {
   const { isMobile } = useMobileLayout();
+  const { t, getDisciplineLabel } = useI18n();
   const [activeDiscipline, setActiveDiscipline] = useState<DisciplineCode>('MS');
   const [rankingMode, setRankingMode] = useState<RankingMode>('live');
   const [activeView, setActiveView] = useState<WorkspaceView>('rankings');
@@ -911,27 +913,29 @@ export default function App() {
 
   // Update SPA document title on view, discipline, or ranking mode transitions
   useEffect(() => {
-    const discLabel =
-      DISCIPLINES.find((d) => d.code === activeDiscipline)?.label ?? activeDiscipline;
+    const discLabel = getDisciplineLabel(activeDiscipline);
     if (activeView === 'watchlist') {
-      document.title = 'Watchlist | ShuttleRank';
+      document.title = t('app.docTitle.watchlist');
     } else if (activeView === 'compare') {
-      document.title = `${discLabel} head-to-head | ShuttleRank`;
+      document.title = t('app.docTitle.compare', { discipline: discLabel });
     } else {
       const modeSuffix =
         rankingMode === 'live'
-          ? 'live rankings'
+          ? t('app.modeSuffix.live')
           : rankingMode === 'world'
-            ? 'official rankings'
-            : 'World Tour race';
-      document.title = `${discLabel} ${modeSuffix} | ShuttleRank`;
+            ? t('app.modeSuffix.world')
+            : t('app.modeSuffix.race');
+      document.title = t('app.docTitle.rankings', {
+        discipline: discLabel,
+        mode: modeSuffix,
+      });
     }
-  }, [activeDiscipline, activeView, rankingMode]);
+  }, [activeDiscipline, activeView, rankingMode, t, getDisciplineLabel]);
 
   return (
     <div className="min-h-screen text-[var(--text-primary)]">
       <a href="#main-content" className="skip-link">
-        Skip to main content
+        {t('app.skipToMain')}
       </a>
       <Sidebar
         activeDiscipline={activeDiscipline}
@@ -974,7 +978,7 @@ export default function App() {
           {isMobile && activeView === 'rankings' && (
             <div
               role="tablist"
-              aria-label="Quick BWF discipline switcher"
+              aria-label={t('app.quickDisciplineSwitcher')}
               className="grid grid-cols-5 gap-1 p-1 bg-[var(--surface-subtle)] border border-[var(--border-subtle)] rounded-xl"
             >
               {DISCIPLINES.map((disc) => {
@@ -1004,7 +1008,7 @@ export default function App() {
               <LeaderHero
                 discipline={activeDiscipline}
                 mode={rankingMode}
-                weekLabel={currentData?.weekLabel ?? 'Calculating Live Standings'}
+                weekLabel={currentData?.weekLabel ?? t('app.calculatingLiveStandings')}
                 summary={currentData?.summary ?? null}
                 activePlayersCount={currentData?.liveMeta?.activePlayersCount ?? 0}
                 activeTournamentsCount={
@@ -1027,7 +1031,7 @@ export default function App() {
               <RankingsTable
                 discipline={activeDiscipline}
                 mode={rankingMode}
-                weekLabel={currentData?.weekLabel ?? 'Latest BWF Update'}
+                weekLabel={currentData?.weekLabel ?? t('app.latestBwfUpdate')}
                 entries={currentData?.entries ?? []}
                 leaderPoints={currentData?.summary?.leader?.points ?? 1}
                 sources={currentData?.sources ?? []}

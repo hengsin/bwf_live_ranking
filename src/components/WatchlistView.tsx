@@ -2,11 +2,8 @@ import { useId, useMemo, useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, Minus, Trash2 } from 'lucide-react';
 import { DISCIPLINES } from '../types/rankings';
 import type { DisciplineCode, WatchlistItem } from '../types/rankings';
-import {
-  formatPoints,
-  formatRelativeTime,
-  getCountryDisplayName,
-} from '../utils/countries';
+import { formatPoints } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 import { ShuttleMark } from './ShuttleMark';
 
@@ -25,6 +22,7 @@ export function WatchlistView({
   onJumpToDiscipline,
   onBrowseRankings,
 }: WatchlistViewProps) {
+  const { t, getDisciplineLabel, getCountryName, formatRelativeTime } = useI18n();
   const [disciplineFilter, setDisciplineFilter] = useState<'ALL' | DisciplineCode>('ALL');
   const tableCaptionId = useId();
 
@@ -53,18 +51,17 @@ export function WatchlistView({
           <ShuttleMark className="h-9 w-9" />
         </div>
         <h1 className="mt-5 font-display text-[clamp(2rem,3.5vw,2.75rem)] font-extrabold tracking-[-0.02em] text-[var(--text-primary)] leading-none">
-          Your watchlist is empty
+          {t('watchlist.emptyTitle')}
         </h1>
         <p className="mt-3 text-body text-[var(--text-muted)] max-w-md mx-auto leading-relaxed">
-          Star any player or doubles pair in the live rankings to monitor their
-          position, weekly movement, and point totals in one place.
+          {t('watchlist.emptyDesc')}
         </p>
         <button
           type="button"
           onClick={onBrowseRankings}
           className="mt-6 inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
         >
-          <span>Browse live standings</span>
+          <span>{t('watchlist.browseStandings')}</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </button>
       </section>
@@ -72,14 +69,14 @@ export function WatchlistView({
   }
 
   return (
-    <section aria-label="Saved watchlist" className="space-y-4 sm:space-y-5">
+    <section aria-label={t('watchlist.sectionAria')} className="space-y-4 sm:space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="font-display text-[clamp(2rem,3.8vw,3rem)] font-extrabold tracking-[-0.025em] text-[var(--text-primary)] leading-[0.98]">
-            Tracked players and pairs
+            {t('watchlist.title')}
           </h1>
           <p className="mt-1.5 text-label sm:text-body text-[var(--text-muted)]">
-            Saved locally across all five BWF disciplines. Select any entry to open its discipline standings.
+            {t('watchlist.subtitle')}
           </p>
         </div>
 
@@ -87,7 +84,7 @@ export function WatchlistView({
           {presentDisciplines.length > 1 && (
             <div
               role="tablist"
-              aria-label="Filter watchlist by discipline"
+              aria-label={t('watchlist.filterAria')}
               className="inline-flex items-center p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-subtle)]"
             >
               <button
@@ -101,7 +98,7 @@ export function WatchlistView({
                     : 'text-[var(--text-muted)] border border-transparent hover:text-[var(--text-primary)]'
                 }`}
               >
-                All
+                {t('watchlist.all')}
               </button>
               {presentDisciplines.map((d) => (
                 <button
@@ -123,7 +120,10 @@ export function WatchlistView({
           )}
 
           <span className="tabular-nums text-label font-medium text-[var(--text-muted)]">
-            {visibleItems.length} tracked {visibleItems.length === 1 ? 'entry' : 'entries'}
+            {t('watchlist.trackedCount', {
+              count: visibleItems.length,
+              unit: visibleItems.length === 1 ? t('watchlist.entrySingular') : t('watchlist.entryPlural'),
+            })}
           </span>
         </div>
       </div>
@@ -195,7 +195,7 @@ export function WatchlistView({
                     e.stopPropagation();
                     onRemoveItem(item.id);
                   }}
-                  aria-label={`Remove ${item.name} from watchlist`}
+                  aria-label={t('table.removeWatchlistAria', { name: item.name })}
                   className="min-h-[44px] min-w-[40px] -mr-1.5 inline-flex items-center justify-center text-[var(--text-muted)] active:text-[var(--status-down)] active:bg-[var(--status-down-soft)] rounded-lg transition-colors duration-150"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -214,41 +214,39 @@ export function WatchlistView({
           >
             <table className="w-full text-left border-collapse">
               <caption id={tableCaptionId} className="sr-only">
-                Saved watchlist entries across BWF disciplines
+                {t('watchlist.tableCaption')}
               </caption>
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-label font-semibold text-[var(--text-muted)]">
                   <th scope="col" className="py-3 pl-6 pr-3 w-24">
-                    Discipline
+                    {t('watchlist.col.discipline')}
                   </th>
                   <th scope="col" className="py-3 px-3 w-20">
-                    Rank
+                    {t('watchlist.col.rank')}
                   </th>
                   <th scope="col" className="py-3 px-3 w-24">
-                    Move
+                    {t('watchlist.col.move')}
                   </th>
                   <th scope="col" className="py-3 px-3">
-                    Player or pair
+                    {t('watchlist.col.playerOrPair')}
                   </th>
                   <th scope="col" className="py-3 px-3">
-                    Nation
+                    {t('watchlist.col.nation')}
                   </th>
                   <th scope="col" className="py-3 px-3 text-right">
-                    Points
+                    {t('watchlist.col.points')}
                   </th>
                   <th scope="col" className="py-3 px-3 text-right hidden md:table-cell">
-                    Last synced
+                    {t('watchlist.col.lastSynced')}
                   </th>
                   <th scope="col" className="py-3 pl-3 pr-6 text-right w-24">
-                    Actions
+                    {t('watchlist.col.actions')}
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-body">
                 {visibleItems.map((item) => {
-                  const discLabel =
-                    DISCIPLINES.find((d) => d.code === item.discipline)?.label ??
-                    item.discipline;
+                  const discLabel = getDisciplineLabel(item.discipline);
                   return (
                     <tr
                       key={item.id}
@@ -259,7 +257,7 @@ export function WatchlistView({
                           type="button"
                           onClick={() => onJumpToDiscipline(item.discipline)}
                           className="text-[var(--accent-court-ink)] hover:text-[var(--accent-court)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
-                          aria-label={`Open ${discLabel} rankings`}
+                          aria-label={t('watchlist.openDisciplineAria', { discipline: discLabel })}
                         >
                           {item.discipline}
                         </button>
@@ -309,7 +307,7 @@ export function WatchlistView({
                             {item.countryCode}
                           </span>
                           <span className="text-label text-[var(--text-muted)] hidden sm:inline">
-                            {getCountryDisplayName(item.countryCode, item.countryName)}
+                            {getCountryName(item.countryCode, item.countryName)}
                           </span>
                         </div>
                       </td>
@@ -323,7 +321,7 @@ export function WatchlistView({
                         <button
                           type="button"
                           onClick={() => onRemoveItem(item.id)}
-                          aria-label={`Remove ${item.name} from watchlist`}
+                          aria-label={t('table.removeWatchlistAria', { name: item.name })}
                           className="p-1.5 text-[var(--text-muted)] hover:text-[var(--status-down)] hover:bg-[var(--status-down-soft)] rounded-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />

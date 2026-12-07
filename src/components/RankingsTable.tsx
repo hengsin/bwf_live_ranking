@@ -15,7 +15,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { DISCIPLINES, PAGE_SIZE_OPTIONS } from '../types/rankings';
+import { PAGE_SIZE_OPTIONS } from '../types/rankings';
 import type {
   CountryFacet,
   DisciplineCode,
@@ -27,9 +27,9 @@ import type {
 } from '../types/rankings';
 import {
   formatPoints,
-  getCountryDisplayName,
   safeExternalHref,
 } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 
 interface RankingsTableProps {
@@ -126,6 +126,13 @@ export function RankingsTable({
   onToggleCompare,
   onOpenCompareView,
 }: RankingsTableProps) {
+  const {
+    t,
+    getDisciplineLabel,
+    getCountryName,
+    translateRoundLabel,
+    translateWeekLabel,
+  } = useI18n();
   const [jumpInput, setJumpInput] = useState(String(page));
   const tableTopRef = useRef<HTMLElement | null>(null);
   const tableCaptionId = useId();
@@ -172,14 +179,14 @@ export function RankingsTable({
     );
   };
 
-  const disciplineLabel =
-    DISCIPLINES.find((d) => d.code === discipline)?.label ?? discipline;
+  const disciplineLabel = getDisciplineLabel(discipline);
   const modeDisplayName =
     mode === 'live'
-      ? 'live calculated rankings'
+      ? t('table.modeDisplay.live')
       : mode === 'world'
-        ? 'official world rankings'
-        : 'World Tour Finals race';
+        ? t('table.modeDisplay.world')
+        : t('table.modeDisplay.race');
+  const localizedWeekLabel = translateWeekLabel(weekLabel);
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 || countryFilter !== 'ALL' || (mode === 'live' && onlyActive);
@@ -197,13 +204,21 @@ export function RankingsTable({
   return (
     <section
       ref={tableTopRef}
-      aria-label="Live rankings table"
+      aria-label={t('table.sectionAria')}
       className="court-panel rounded-xl overflow-hidden scroll-mt-20"
     >
       {/* Visually hidden polite status region for sort/filter result announcements */}
       <div role="status" aria-live="polite" className="sr-only">
         {!loading && !error
-          ? `Showing ${rangeStart} to ${rangeEnd} of ${totalCount} ${disciplineLabel} ${modeDisplayName}, sorted by ${sortField} ${sortDirection === 'asc' ? 'ascending' : 'descending'}.`
+          ? t('table.statusAnnouncement', {
+              start: rangeStart,
+              end: rangeEnd,
+              total: totalCount,
+              discipline: disciplineLabel,
+              mode: modeDisplayName,
+              sortField,
+              sortDir: sortDirection === 'asc' ? t('table.sortAsc') : t('table.sortDesc'),
+            })
           : ''}
       </div>
 
@@ -213,14 +228,14 @@ export function RankingsTable({
           {/* Full-width Mode Segmented Control */}
           <div
             role="tablist"
-            aria-label="Ranking classification"
+            aria-label={t('table.classificationAria')}
             className="grid grid-cols-3 p-1 bg-[var(--surface-subtle)] border border-[var(--border-subtle)] rounded-lg"
           >
             {(
               [
-                { id: 'live', label: 'Live' },
-                { id: 'world', label: 'Official' },
-                { id: 'race', label: 'Tour race' },
+                { id: 'live', label: t('table.tab.mobile.live') },
+                { id: 'world', label: t('table.tab.mobile.world') },
+                { id: 'race', label: t('table.tab.mobile.race') },
               ] as const
             ).map((tab) => {
               const isSelected = mode === tab.id;
@@ -255,17 +270,17 @@ export function RankingsTable({
               onChange={(e) => onChangeSearch(e.target.value)}
               placeholder={
                 mode === 'live'
-                  ? 'Search player, nation, or event...'
-                  : 'Search player or nation...'
+                  ? t('table.searchPlaceholder.live')
+                  : t('table.searchPlaceholder.other')
               }
-              aria-label="Search player, pair, or nation"
+              aria-label={t('table.searchAria')}
               className="w-full h-11 pl-9 pr-10 text-base bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] transition-colors duration-150"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onChangeSearch('')}
-                aria-label="Clear search query"
+                aria-label={t('table.clearSearchAria')}
                 className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[40px] inline-flex items-center justify-center text-[var(--text-muted)] active:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -286,7 +301,7 @@ export function RankingsTable({
                     : 'bg-[var(--surface-panel)] text-[var(--text-secondary)] border-[var(--border-strong)] active:bg-[var(--surface-hover)]'
                 }`}
               >
-                <span>Active</span>
+                <span>{t('table.activeShort')}</span>
                 <span className="tabular-nums opacity-85">({activePlayersCount})</span>
               </button>
             )}
@@ -294,13 +309,13 @@ export function RankingsTable({
             <select
               value={countryFilter}
               onChange={(e) => onChangeCountry(e.target.value)}
-              aria-label="Filter by nation"
+              aria-label={t('table.filterNationAria')}
               className="flex-1 min-w-0 h-10 px-2.5 text-label bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
-              <option value="ALL">All nations</option>
+              <option value="ALL">{t('table.allNations')}</option>
               {availableCountries.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.code}: {c.name} ({c.count})
+                  {c.code}: {getCountryName(c.code, c.name)} ({c.count})
                 </option>
               ))}
             </select>
@@ -308,20 +323,20 @@ export function RankingsTable({
             <select
               value={sortField}
               onChange={(e) => onChangeSort(e.target.value as SortField)}
-              aria-label="Sort rankings by"
+              aria-label={t('table.sortByAria')}
               className="w-[114px] shrink-0 h-10 px-2 text-label font-medium bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
-              <option value="rank">Sort: Rank</option>
+              <option value="rank">{t('table.sort.rank')}</option>
               {(mode === 'live' || mode === 'world') && (
-                <option value="rankChange">Sort: Move</option>
+                <option value="rankChange">{t('table.sort.move')}</option>
               )}
               {(mode === 'live' || mode === 'world') && (
-                <option value="points">Sort: Points</option>
+                <option value="points">{t('table.sort.points')}</option>
               )}
-              {mode === 'live' && <option value="earnedThisWeek">Sort: Week</option>}
-              {mode === 'world' && <option value="pointsDelta">Sort: Delta</option>}
-              {mode === 'race' && <option value="seasonTitles">Sort: Titles</option>}
-              <option value="name">Sort: Name</option>
+              {mode === 'live' && <option value="earnedThisWeek">{t('table.sort.week')}</option>}
+              {mode === 'world' && <option value="pointsDelta">{t('table.sort.delta')}</option>}
+              {mode === 'race' && <option value="seasonTitles">{t('table.sort.titles')}</option>}
+              <option value="name">{t('table.sort.name')}</option>
             </select>
           </div>
 
@@ -332,7 +347,7 @@ export function RankingsTable({
               className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] active:bg-[var(--btn-primary-hover)] rounded-lg transition-colors duration-150 whitespace-nowrap"
             >
               <Scale className="h-4 w-4" aria-hidden="true" />
-              <span>Compare selected (2)</span>
+              <span>{t('table.compareSelected')}</span>
             </button>
           )}
         </div>
@@ -341,14 +356,14 @@ export function RankingsTable({
           {/* Mode Segmented Control */}
           <div
             role="tablist"
-            aria-label="Ranking classification"
+            aria-label={t('table.classificationAria')}
             className="inline-flex items-center p-1 bg-[var(--surface-subtle)] border border-[var(--border-subtle)] rounded-lg self-start shrink-0"
           >
             {(
               [
-                { id: 'live', label: 'Live calculated' },
-                { id: 'world', label: 'Official world' },
-                { id: 'race', label: 'World Tour race' },
+                { id: 'live', label: t('table.tab.desktop.live') },
+                { id: 'world', label: t('table.tab.desktop.world') },
+                { id: 'race', label: t('table.tab.desktop.race') },
               ] as const
             ).map((tab) => {
               const isSelected = mode === tab.id;
@@ -384,17 +399,17 @@ export function RankingsTable({
                 onChange={(e) => onChangeSearch(e.target.value)}
                 placeholder={
                   mode === 'live'
-                    ? 'Search player, nation, event...'
-                    : 'Search player or nation...'
+                    ? t('table.searchPlaceholder.live')
+                    : t('table.searchPlaceholder.other')
                 }
-                aria-label="Search player, pair, or nation"
+                aria-label={t('table.searchAria')}
                 className="w-full h-10 pl-9 pr-8 text-label bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] transition-colors duration-150"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => onChangeSearch('')}
-                  aria-label="Clear search query"
+                  aria-label={t('table.clearSearchAria')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -413,7 +428,7 @@ export function RankingsTable({
                     : 'bg-[var(--surface-panel)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span>Active this week</span>
+                <span>{t('table.activeThisWeek')}</span>
                 <span className="tabular-nums opacity-85">({activePlayersCount})</span>
               </button>
             )}
@@ -421,28 +436,28 @@ export function RankingsTable({
             <select
               value={countryFilter}
               onChange={(e) => onChangeCountry(e.target.value)}
-              aria-label="Filter by nation"
+              aria-label={t('table.filterNationAria')}
               className="h-10 px-3 text-label bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
-              <option value="ALL">All nations</option>
+              <option value="ALL">{t('table.allNations')}</option>
               {availableCountries.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.code}: {c.name} ({c.count})
+                  {c.code}: {getCountryName(c.code, c.name)} ({c.count})
                 </option>
               ))}
             </select>
 
             <label className="inline-flex items-center gap-2 text-label text-[var(--text-muted)] whitespace-nowrap shrink-0">
-              <span className="hidden sm:inline">Rows</span>
+              <span className="hidden sm:inline">{t('table.rows')}</span>
               <select
                 value={pageSize}
                 onChange={(e) => onChangePageSize(Number(e.target.value))}
-                aria-label="Rows per page"
+                aria-label={t('table.rowsPerPageAria')}
                 className="h-10 px-2.5 text-label tabular-nums bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
               >
                 {PAGE_SIZE_OPTIONS.map((size) => (
                   <option key={size} value={size}>
-                    {size} / page
+                    {t('table.perPage', { size })}
                   </option>
                 ))}
               </select>
@@ -455,7 +470,7 @@ export function RankingsTable({
                 className="inline-flex items-center gap-1.5 h-10 px-3.5 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               >
                 <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Compare selected (2)</span>
+                <span>{t('table.compareSelected')}</span>
               </button>
             )}
           </div>
@@ -470,7 +485,7 @@ export function RankingsTable({
           </div>
           <div className="space-y-1.5">
             <h2 className="text-heading font-semibold text-[var(--text-primary)]">
-              Unable to load live BWF standings
+              {t('table.errorTitle')}
             </h2>
             <p className="text-body text-[var(--text-muted)] leading-relaxed">
               {error}
@@ -481,7 +496,7 @@ export function RankingsTable({
             onClick={onRetry}
             className="inline-flex items-center justify-center px-4 py-2 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
           >
-            Retry live sync
+            {t('table.retrySync')}
           </button>
         </div>
       )}
@@ -513,10 +528,10 @@ export function RankingsTable({
           ) : entries.length === 0 ? (
             <div className="px-5 py-12 text-center">
               <p className="text-body font-semibold text-[var(--text-primary)]">
-                No ranked players match your filters
+                {t('table.emptyTitle')}
               </p>
               <p className="mt-1 text-label text-[var(--text-muted)]">
-                Try clearing your search or switching back to all nations.
+                {t('table.emptySubtitle')}
               </p>
               {hasActiveFilters && (
                 <button
@@ -524,7 +539,7 @@ export function RankingsTable({
                   onClick={onClearFilters}
                   className="mt-4 min-h-[44px] px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] active:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
                 >
-                  Clear filters
+                  {t('table.clearFilters')}
                 </button>
               )}
             </div>
@@ -560,13 +575,13 @@ export function RankingsTable({
                           <span className="inline-flex items-center font-semibold text-[var(--status-up)]">
                             <ArrowUp className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span>+{entry.rankChange}</span>
-                            <span className="sr-only">places up</span>
+                            <span className="sr-only">{t('table.placesUpSr')}</span>
                           </span>
                         ) : entry.rankChange < 0 ? (
                           <span className="inline-flex items-center font-semibold text-[var(--status-down)]">
                             <ArrowDown className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span>{entry.rankChange}</span>
-                            <span className="sr-only">places down</span>
+                            <span className="sr-only">{t('table.placesDownSr')}</span>
                           </span>
                         ) : (
                           <span className="text-[var(--text-muted)]">-</span>
@@ -594,7 +609,7 @@ export function RankingsTable({
                       </button>
                       {entry.atCareerHigh && (mode === 'world' || mode === 'live') && (
                         <span className="text-compact font-semibold text-[var(--accent-gold)] shrink-0">
-                          Peak
+                          {t('table.peakShort')}
                         </span>
                       )}
                     </div>
@@ -623,7 +638,7 @@ export function RankingsTable({
                                 : 'text-[var(--text-muted)]'
                             }`}
                           >
-                            {entry.liveActivity.roundLabel}
+                            {translateRoundLabel(entry.liveActivity.roundLabel)}
                           </span>
                           {entry.liveActivity.expiringPoints > 0 && (
                             <span className="tabular-nums text-[var(--status-down)] shrink-0">
@@ -637,7 +652,10 @@ export function RankingsTable({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
-                            {entry.seasonFinals}F · {entry.seasonSemis}SF
+                            {t('table.raceFinalsSemis', {
+                              finals: entry.seasonFinals,
+                              semis: entry.seasonSemis,
+                            })}
                           </span>
                         </>
                       )}
@@ -653,7 +671,9 @@ export function RankingsTable({
                             {entry.seasonTitles}
                           </div>
                           <div className="text-compact text-[var(--text-muted)] leading-tight">
-                            {entry.seasonTitles === 1 ? 'title' : 'titles'}
+                            {entry.seasonTitles === 1
+                              ? t('table.titleSingular')
+                              : t('table.titlePlural')}
                           </div>
                         </>
                       ) : (
@@ -704,8 +724,8 @@ export function RankingsTable({
                       }}
                       aria-label={
                         isWatched
-                          ? `Remove ${entry.name} from watchlist`
-                          : `Add ${entry.name} to watchlist`
+                          ? t('table.removeWatchlistAria', { name: entry.name })
+                          : t('table.addWatchlistAria', { name: entry.name })
                       }
                       className={`min-h-[44px] min-w-[40px] -mr-1.5 inline-flex items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                         isWatched
@@ -737,18 +757,24 @@ export function RankingsTable({
         >
           <table className="w-full text-left border-collapse">
             <caption id={tableCaptionId} className="sr-only">
-              {disciplineLabel} {modeDisplayName}, showing {rangeStart} to {rangeEnd} of {totalCount} entries
+              {t('table.caption', {
+                discipline: disciplineLabel,
+                mode: modeDisplayName,
+                start: rangeStart,
+                end: rangeEnd,
+                total: totalCount,
+              })}
             </caption>
             <thead>
               <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-label font-semibold text-[var(--text-muted)]">
                 <th scope="col" aria-sort={getAriaSort('rank')} className="py-3 pl-6 pr-3 w-24">
                   <button
                     type="button"
-                    aria-description="Sortable"
+                    aria-description={t('table.sortableAria')}
                     onClick={() => onChangeSort('rank')}
                     className="inline-flex items-center gap-1 min-h-[24px] hover:text-[var(--text-primary)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                   >
-                    <span>{mode === 'live' ? 'Live rank' : 'Rank'}</span>
+                    <span>{mode === 'live' ? t('table.col.liveRank') : t('table.col.rank')}</span>
                     {renderSortIcon('rank')}
                   </button>
                 </th>
@@ -760,36 +786,36 @@ export function RankingsTable({
                   {mode === 'live' || mode === 'world' ? (
                     <button
                       type="button"
-                      aria-description="Sortable"
+                      aria-description={t('table.sortableAria')}
                       onClick={() => onChangeSort('rankChange')}
                       className="inline-flex items-center gap-1 min-h-[24px] hover:text-[var(--text-primary)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                     >
-                      <span>{mode === 'live' ? 'Live move' : 'Move'}</span>
+                      <span>{mode === 'live' ? t('table.col.liveMove') : t('table.col.move')}</span>
                       {renderSortIcon('rankChange')}
                     </button>
                   ) : (
-                    <span className="whitespace-nowrap">Finals status</span>
+                    <span className="whitespace-nowrap">{t('table.col.finalsStatus')}</span>
                   )}
                 </th>
                 <th scope="col" aria-sort={getAriaSort('name')} className="py-3 px-3 min-w-[230px]">
                   <button
                     type="button"
-                    aria-description="Sortable"
+                    aria-description={t('table.sortableAria')}
                     onClick={() => onChangeSort('name')}
                     className="inline-flex items-center gap-1 min-h-[24px] hover:text-[var(--text-primary)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                   >
-                    <span>Player or pair</span>
+                    <span>{t('table.col.playerOrPair')}</span>
                     {renderSortIcon('name')}
                   </button>
                 </th>
                 <th scope="col" aria-sort={getAriaSort('countryCode')} className="py-3 px-3 min-w-[140px]">
                   <button
                     type="button"
-                    aria-description="Sortable"
+                    aria-description={t('table.sortableAria')}
                     onClick={() => onChangeSort('countryCode')}
                     className="inline-flex items-center gap-1 min-h-[24px] hover:text-[var(--text-primary)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                   >
-                    <span>Nation</span>
+                    <span>{t('table.col.nation')}</span>
                     {renderSortIcon('countryCode')}
                   </button>
                 </th>
@@ -799,11 +825,11 @@ export function RankingsTable({
                     <th scope="col" aria-sort={getAriaSort('points')} className="py-3 px-3 text-right min-w-[140px]">
                       <button
                         type="button"
-                        aria-description="Sortable"
+                        aria-description={t('table.sortableAria')}
                         onClick={() => onChangeSort('points')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>Live points</span>
+                        <span>{t('table.col.livePoints')}</span>
                         {renderSortIcon('points')}
                       </button>
                     </th>
@@ -814,16 +840,16 @@ export function RankingsTable({
                     >
                       <button
                         type="button"
-                        aria-description="Sortable"
+                        aria-description={t('table.sortableAria')}
                         onClick={() => onChangeSort('earnedThisWeek')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>This week</span>
+                        <span>{t('table.col.thisWeek')}</span>
                         {renderSortIcon('earnedThisWeek')}
                       </button>
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-28 hidden lg:table-cell whitespace-nowrap">
-                      Official pts
+                      {t('table.col.officialPts')}
                     </th>
                   </>
                 ) : mode === 'world' ? (
@@ -831,11 +857,11 @@ export function RankingsTable({
                     <th scope="col" aria-sort={getAriaSort('points')} className="py-3 px-3 text-right min-w-[145px]">
                       <button
                         type="button"
-                        aria-description="Sortable"
+                        aria-description={t('table.sortableAria')}
                         onClick={() => onChangeSort('points')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>Points</span>
+                        <span>{t('table.col.points')}</span>
                         {renderSortIcon('points')}
                       </button>
                     </th>
@@ -846,16 +872,16 @@ export function RankingsTable({
                     >
                       <button
                         type="button"
-                        aria-description="Sortable"
+                        aria-description={t('table.sortableAria')}
                         onClick={() => onChangeSort('pointsDelta')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>Pts change</span>
+                        <span>{t('table.col.ptsChange')}</span>
                         {renderSortIcon('pointsDelta')}
                       </button>
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-28 hidden lg:table-cell whitespace-nowrap">
-                      Gap to #1
+                      {t('table.col.gapToLeader')}
                     </th>
                   </>
                 ) : (
@@ -863,25 +889,25 @@ export function RankingsTable({
                     <th scope="col" aria-sort={getAriaSort('seasonTitles')} className="py-3 px-3 text-right w-28">
                       <button
                         type="button"
-                        aria-description="Sortable"
+                        aria-description={t('table.sortableAria')}
                         onClick={() => onChangeSort('seasonTitles')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>2026 titles</span>
+                        <span>{t('table.col.titles2026')}</span>
                         {renderSortIcon('seasonTitles')}
                       </button>
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-24 hidden md:table-cell whitespace-nowrap">
-                      Finals
+                      {t('table.col.finals')}
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-24 hidden lg:table-cell whitespace-nowrap">
-                      Semis
+                      {t('table.col.semis')}
                     </th>
                   </>
                 )}
 
                 <th scope="col" className="py-3 pl-3 pr-6 text-right w-24 whitespace-nowrap">
-                  Actions
+                  {t('table.col.actions')}
                 </th>
               </tr>
             </thead>
@@ -924,10 +950,10 @@ export function RankingsTable({
                 <tr>
                   <td colSpan={8} className="px-6 py-14 text-center">
                     <p className="text-body font-semibold text-[var(--text-primary)]">
-                      No ranked players match your current filters
+                      {t('table.emptyTitle')}
                     </p>
                     <p className="mt-1 text-label text-[var(--text-muted)]">
-                      Try clearing your search query or switching back to all nations.
+                      {t('table.emptySubtitle')}
                     </p>
                     {hasActiveFilters && (
                       <button
@@ -935,7 +961,7 @@ export function RankingsTable({
                         onClick={onClearFilters}
                         className="mt-4 px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
                       >
-                        Clear filters
+                        {t('table.clearFilters')}
                       </button>
                     )}
                   </td>
@@ -989,27 +1015,29 @@ export function RankingsTable({
                             <span className="inline-flex items-center gap-1 font-semibold text-[var(--status-up)]">
                               <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span>+{entry.rankChange}</span>
-                              <span className="sr-only">places up</span>
+                              <span className="sr-only">{t('table.placesUpSr')}</span>
                             </span>
                           ) : entry.rankChange < 0 ? (
                             <span className="inline-flex items-center gap-1 font-semibold text-[var(--status-down)]">
                               <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span>{entry.rankChange}</span>
-                              <span className="sr-only">places down</span>
+                              <span className="sr-only">{t('table.placesDownSr')}</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
                               <Minus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span>0</span>
-                              <span className="sr-only">unchanged</span>
+                              <span className="sr-only">{t('table.unchangedSr')}</span>
                             </span>
                           )
                         ) : entry.qualified ? (
                           <span className="font-semibold text-[var(--status-up)]">
-                            Qualified{entry.seed ? ` · Seed ${entry.seed}` : ''}
+                            {entry.seed
+                              ? t('table.qualifiedSeed', { seed: entry.seed })
+                              : t('table.qualified')}
                           </span>
                         ) : (
-                          <span className="text-[var(--text-muted)]">Contender</span>
+                          <span className="text-[var(--text-muted)]">{t('table.contender')}</span>
                         )}
                       </td>
 
@@ -1029,7 +1057,7 @@ export function RankingsTable({
                             </button>
                             {entry.atCareerHigh && (mode === 'world' || mode === 'live') && (
                               <span className="text-compact font-semibold text-[var(--accent-gold)]">
-                                Career high
+                                {t('table.careerHigh')}
                               </span>
                             )}
                           </div>
@@ -1048,13 +1076,15 @@ export function RankingsTable({
                                     : 'text-[var(--text-muted)]'
                                 }`}
                               >
-                                {entry.liveActivity.roundLabel}
+                                {translateRoundLabel(entry.liveActivity.roundLabel)}
                               </span>
                               {entry.liveActivity.expiringPoints > 0 && (
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <span className="tabular-nums text-[var(--status-down)]">
-                                    -{formatPoints(entry.liveActivity.expiringPoints)} defending
+                                    {t('table.defendingPts', {
+                                      points: formatPoints(entry.liveActivity.expiringPoints),
+                                    })}
                                   </span>
                                 </>
                               )}
@@ -1075,7 +1105,7 @@ export function RankingsTable({
                             {entry.countryCode}
                           </span>
                           <span className="text-label text-[var(--text-muted)] hidden sm:inline">
-                            {getCountryDisplayName(entry.countryCode, entry.countryName)}
+                            {getCountryName(entry.countryCode, entry.countryName)}
                           </span>
                         </div>
                       </td>
@@ -1125,10 +1155,10 @@ export function RankingsTable({
                                   }`}
                                 >
                                   {(entry.projectedDelta ?? 0) > 0
-                                    ? `net +${formatPoints(entry.projectedDelta ?? 0)}`
+                                    ? t('table.netPlus', { points: formatPoints(entry.projectedDelta ?? 0) })
                                     : (entry.projectedDelta ?? 0) < 0
-                                      ? `net ${formatPoints(entry.projectedDelta ?? 0)}`
-                                      : 'outside top 10'}
+                                      ? t('table.netMinus', { points: formatPoints(entry.projectedDelta ?? 0) })
+                                      : t('table.outsideTop10')}
                                 </span>
                               </div>
                             ) : (
@@ -1210,8 +1240,8 @@ export function RankingsTable({
                             onClick={() => onToggleWatchlist(entry)}
                             aria-label={
                               isWatched
-                                ? `Remove ${entry.name} from watchlist`
-                                : `Add ${entry.name} to watchlist`
+                                ? t('table.removeWatchlistAria', { name: entry.name })
+                                : t('table.addWatchlistAria', { name: entry.name })
                             }
                             className={`p-1.5 rounded-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                               isWatched
@@ -1231,8 +1261,8 @@ export function RankingsTable({
                             onClick={() => onToggleCompare(entry)}
                             aria-label={
                               isCompared
-                                ? `Remove ${entry.name} from comparison`
-                                : `Select ${entry.name} for head-to-head comparison`
+                                ? t('table.removeCompareAria', { name: entry.name })
+                                : t('table.addCompareAria', { name: entry.name })
                             }
                             className={`p-1.5 rounded-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
                               isCompared
@@ -1260,7 +1290,7 @@ export function RankingsTable({
             <div className="space-y-2.5">
               {totalPages > 1 && (
                 <nav
-                  aria-label="Rankings pagination"
+                  aria-label={t('table.paginationAria')}
                   className="flex items-center justify-between gap-2"
                 >
                   <button
@@ -1270,17 +1300,17 @@ export function RankingsTable({
                     className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] text-label font-semibold text-[var(--text-primary)] active:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                    <span>Prev</span>
+                    <span>{t('table.prev')}</span>
                   </button>
 
                   <div className="flex items-center gap-2">
                     <span className="tabular-nums text-label text-[var(--text-muted)]">
-                      Page <strong className="text-[var(--text-primary)]">{page}</strong> / {totalPages}
+                      {t('table.page')} <strong className="text-[var(--text-primary)]">{page}</strong> / {totalPages}
                     </span>
                     <select
                       value={pageSize}
                       onChange={(e) => onChangePageSize(Number(e.target.value))}
-                      aria-label="Rows per page"
+                      aria-label={t('table.rowsPerPageAria')}
                       className="h-9 px-2 text-label tabular-nums bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)]"
                     >
                       {PAGE_SIZE_OPTIONS.map((size) => (
@@ -1297,7 +1327,7 @@ export function RankingsTable({
                     onClick={() => handlePageSelect(page + 1)}
                     className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] text-label font-semibold text-[var(--text-primary)] active:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
                   >
-                    <span>Next</span>
+                    <span>{t('table.next')}</span>
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </nav>
@@ -1305,9 +1335,13 @@ export function RankingsTable({
 
               <div className="flex items-center justify-between gap-2 text-compact text-[var(--text-muted)] tabular-nums">
                 <span>
-                  {formatPoints(rangeStart)} to {formatPoints(rangeEnd)} of {formatPoints(totalCount)}
+                  {t('table.mobileRange', {
+                    start: formatPoints(rangeStart),
+                    end: formatPoints(rangeEnd),
+                    total: formatPoints(totalCount),
+                  })}
                 </span>
-                <span className="truncate">{weekLabel}</span>
+                <span className="truncate">{localizedWeekLabel}</span>
               </div>
             </div>
           ) : (
@@ -1315,24 +1349,30 @@ export function RankingsTable({
               {/* Row 1: Range summary + Pagination controls + Page jump */}
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="text-label text-[var(--text-muted)] tabular-nums">
-                  Showing{' '}
+                  {t('table.showingPrefix')}{' '}
                   <strong className="text-[var(--text-primary)]">
-                    {formatPoints(rangeStart)} to {formatPoints(rangeEnd)}
+                    {t('table.showingRange', {
+                      start: formatPoints(rangeStart),
+                      end: formatPoints(rangeEnd),
+                    })}
                   </strong>{' '}
-                  of <strong className="text-[var(--text-primary)]">{formatPoints(totalCount)}</strong>
-                  {searchScopeCount ? ` matches (Top ${searchScopeCount} scope)` : ' ranked entries'}
+                  {t('table.showingOf')}{' '}
+                  <strong className="text-[var(--text-primary)]">{formatPoints(totalCount)}</strong>
+                  {searchScopeCount
+                    ? t('table.matchesScope', { scope: searchScopeCount })
+                    : t('table.rankedEntries')}
                 </div>
 
                 {totalPages > 1 && (
                   <nav
-                    aria-label="Rankings pagination"
+                    aria-label={t('table.paginationAria')}
                     className="flex flex-wrap items-center gap-1.5"
                   >
                     <button
                       type="button"
                       disabled={page <= 1 || loading}
                       onClick={() => handlePageSelect(1)}
-                      aria-label="First page"
+                      aria-label={t('table.firstPageAria')}
                       className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                     >
                       <ChevronsLeft className="h-4 w-4" aria-hidden="true" />
@@ -1341,11 +1381,11 @@ export function RankingsTable({
                       type="button"
                       disabled={page <= 1 || loading}
                       onClick={() => handlePageSelect(page - 1)}
-                      aria-label="Previous page"
+                      aria-label={t('table.prevPageAria')}
                       className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-label font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                     >
                       <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                      <span className="hidden sm:inline">Prev</span>
+                      <span className="hidden sm:inline">{t('table.prev')}</span>
                     </button>
 
                     <div className="flex items-center gap-1">
@@ -1381,17 +1421,17 @@ export function RankingsTable({
                       type="button"
                       disabled={page >= totalPages || loading}
                       onClick={() => handlePageSelect(page + 1)}
-                      aria-label="Next page"
+                      aria-label={t('table.nextPageAria')}
                       className="inline-flex items-center justify-center h-9 px-2.5 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-label font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                     >
-                      <span className="hidden sm:inline">Next</span>
+                      <span className="hidden sm:inline">{t('table.next')}</span>
                       <ChevronRight className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       disabled={page >= totalPages || loading}
                       onClick={() => handlePageSelect(totalPages)}
-                      aria-label="Last page"
+                      aria-label={t('table.lastPageAria')}
                       className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
                     >
                       <ChevronsRight className="h-4 w-4" aria-hidden="true" />
@@ -1406,7 +1446,7 @@ export function RankingsTable({
                         htmlFor="page-jump-input"
                         className="text-label text-[var(--text-muted)] whitespace-nowrap"
                       >
-                        Page
+                        {t('table.page')}
                       </label>
                       <input
                         id="page-jump-input"
@@ -1427,14 +1467,14 @@ export function RankingsTable({
 
               {/* Row 2: Official Rankings Link & Update Week */}
               <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-compact text-[var(--text-muted)]">
-                <span className="tabular-nums">{weekLabel}</span>
+                <span className="tabular-nums">{localizedWeekLabel}</span>
                 <a
                   href={officialHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150"
                 >
-                  <span>BWF official world rankings</span>
+                  <span>{t('table.bwfOfficialLink')}</span>
                   <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                 </a>
               </div>

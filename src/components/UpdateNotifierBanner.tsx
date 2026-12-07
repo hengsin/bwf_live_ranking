@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 interface DesktopUpdateInfo {
   currentVersion: string;
@@ -29,6 +30,7 @@ function getDesktopBridge(): ShuttleRankDesktopBridge | null {
 }
 
 export function UpdateNotifierBanner() {
+  const { t } = useI18n();
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateInfo | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(() => {
     try {
@@ -102,9 +104,11 @@ export function UpdateNotifierBanner() {
         <div className="flex items-center gap-2.5 min-w-0">
           <Download className="h-4 w-4 text-[#2bd498] shrink-0" aria-hidden="true" />
           <p className="truncate">
-            <span className="font-semibold">ShuttleRank v{updateInfo.latestVersion} is available</span>
+            <span className="font-semibold">
+              {t('update.available', { version: updateInfo.latestVersion })}
+            </span>
             <span className="text-[#c3d2ca] ml-2 tabular-nums">
-              (current: v{updateInfo.currentVersion})
+              {t('update.current', { version: updateInfo.currentVersion })}
             </span>
           </p>
         </div>
@@ -115,12 +119,12 @@ export function UpdateNotifierBanner() {
             onClick={handleOpenRelease}
             className="px-3 py-1 rounded-md bg-[#2bd498] hover:bg-[#4be0ac] text-[#062017] text-label font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2bd498]"
           >
-            Download update
+            {t('update.download')}
           </button>
           <button
             type="button"
             onClick={handleDismiss}
-            aria-label="Dismiss update notification"
+            aria-label={t('update.dismissAria')}
             className="p-1.5 text-[#8ca397] hover:text-white rounded transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#2bd498]"
           >
             <X className="h-4 w-4" aria-hidden="true" />

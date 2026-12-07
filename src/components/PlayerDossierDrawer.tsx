@@ -11,18 +11,16 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { DISCIPLINES } from '../types/rankings';
 import type {
   DisciplineCode,
   PlayerProfileResponse,
   RankedEntry,
 } from '../types/rankings';
 import {
-  formatPeakDate,
   formatPoints,
-  getCountryDisplayName,
   safeExternalHref,
 } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 import { CountryFlag } from './CountryFlag';
 import {
   apiFetch,
@@ -60,6 +58,14 @@ export function PlayerDossierDrawer({
   onSelectRival,
   onBreakdownSynced,
 }: PlayerDossierDrawerProps) {
+  const {
+    t,
+    getDisciplineLabel,
+    getCountryName,
+    formatPeakDate,
+    translateRoundLabel,
+    translateBreakdownNote,
+  } = useI18n();
   const [profile, setProfile] = useState<PlayerProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,7 +232,7 @@ export function PlayerDossierDrawer({
         }
         if (!res.ok || !data) {
           throw new Error(
-            data?.error || `Failed to load live player dossier (HTTP ${res.status}).`,
+            data?.error || t('dossier.loadHttpError', { status: res.status }),
           );
         }
         if (controller.signal.aborted) return;
@@ -244,7 +250,7 @@ export function PlayerDossierDrawer({
         setError(
           err instanceof Error
             ? err.message
-            : 'Unable to load player tournament form.',
+            : t('dossier.loadError'),
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -256,8 +262,7 @@ export function PlayerDossierDrawer({
     return () => controller.abort();
   }, [entryId, entryName, discipline, retryNonce]);
 
-  const disciplineInfo =
-    DISCIPLINES.find((d) => d.code === discipline) ?? DISCIPLINES[0];
+  const disciplineLabel = getDisciplineLabel(discipline);
 
   const leader = allEntries[0] ?? null;
   const rankAbove = entry ? allEntries.find((e) => e.rank === entry.rank - 1) ?? null : null;
@@ -307,10 +312,10 @@ export function PlayerDossierDrawer({
                 </h1>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-[var(--text-muted)]">
                   <span className="tabular-nums text-[var(--accent-court-ink)] font-semibold">
-                    Rank #{entry.rank}
+                    {t('dossier.rank', { rank: entry.rank })}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{disciplineInfo.label}</span>
+                  <span>{disciplineLabel}</span>
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1.5 min-w-0 text-[var(--text-secondary)]">
                     <CountryFlag
@@ -319,7 +324,7 @@ export function PlayerDossierDrawer({
                       size="sm"
                     />
                     <span className="truncate">
-                      {getCountryDisplayName(entry.countryCode, entry.countryName)}
+                      {getCountryName(entry.countryCode, entry.countryName)}
                     </span>
                   </span>
                 </div>
@@ -328,7 +333,7 @@ export function PlayerDossierDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close player dossier"
+                aria-label={t('dossier.closeAria')}
                 className="min-h-[44px] min-w-[44px] -mr-2 -mt-1 inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
@@ -355,7 +360,7 @@ export function PlayerDossierDrawer({
                     className="h-4 w-4 shrink-0"
                     fill={isWatched ? 'currentColor' : 'none'}
                   />
-                  <span>{isWatched ? 'In watchlist' : 'Add to watchlist'}</span>
+                  <span>{isWatched ? t('dossier.inWatchlist') : t('dossier.addWatchlist')}</span>
                 </button>
 
                 <button
@@ -364,20 +369,20 @@ export function PlayerDossierDrawer({
                   className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[38px] px-4 py-2 text-label font-semibold text-[var(--btn-primary-text)] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] rounded-lg transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 >
                   <Scale className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{isMobile ? 'Head-to-head' : 'Compare head-to-head'}</span>
+                  <span>{isMobile ? t('dossier.headToHead') : t('dossier.compareHeadToHead')}</span>
                 </button>
               </div>
 
               {/* Flat 3-Column Metrics Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-3 border-y border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 divide-y sm:divide-y-0 divide-x divide-[var(--border-subtle)] -mx-4 sm:-mx-6">
                 <div className="px-4 sm:px-6 py-3.5">
-                  <p className="text-label text-[var(--text-muted)]">Ranking points</p>
+                  <p className="text-label text-[var(--text-muted)]">{t('dossier.rankingPoints')}</p>
                   <p className="mt-1 text-heading font-bold tabular-nums text-[var(--text-primary)]">
                     {entry.points > 0 ? formatPoints(entry.points) : '-'}
                   </p>
                 </div>
                 <div className="px-4 sm:px-6 py-3.5">
-                  <p className="text-label text-[var(--text-muted)]">Weekly move</p>
+                  <p className="text-label text-[var(--text-muted)]">{t('dossier.weeklyMove')}</p>
                   <p className="mt-1 text-heading font-bold tabular-nums">
                     {entry.rankChange > 0 ? (
                       <span className="inline-flex items-center gap-1 text-[var(--status-up)]">
@@ -396,7 +401,7 @@ export function PlayerDossierDrawer({
                   </p>
                 </div>
                 <div className="px-4 sm:px-6 py-3.5 col-span-2 sm:col-span-1 border-t sm:border-t-0">
-                  <p className="text-label text-[var(--text-muted)]">Career peak</p>
+                  <p className="text-label text-[var(--text-muted)]">{t('dossier.careerPeak')}</p>
                   <p className="mt-1 text-heading font-bold tabular-nums text-[var(--text-primary)]">
                     {entry.peakRank ? `#${entry.peakRank}` : '-'}
                   </p>
@@ -412,19 +417,25 @@ export function PlayerDossierDrawer({
               {entry.points > 0 && (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 text-label text-[var(--text-secondary)]">
                   <div>
-                    <span className="text-[var(--text-muted)]">Gap to #1: </span>
+                    <span className="text-[var(--text-muted)]">{t('dossier.gapTo1')}</span>
                     <span className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {leader && leader.rank !== entry.rank && leader.points > 0
-                        ? `-${formatPoints(Math.max(0, leader.points - entry.points))} pts`
-                        : 'Current leader'}
+                        ? t('dossier.gapPts', {
+                            points: formatPoints(Math.max(0, leader.points - entry.points)),
+                          })
+                        : t('dossier.currentLeader')}
                     </span>
                   </div>
                   {rankAbove && rankAbove.points > 0 && (
                     <div>
-                      <span className="text-[var(--text-muted)]">Next spot (#{rankAbove.rank}): </span>
+                      <span className="text-[var(--text-muted)]">
+                        {t('dossier.nextSpot', { rank: rankAbove.rank })}
+                      </span>
                       <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-                        {formatPoints(Math.max(0, rankAbove.points - entry.points))} pts behind{' '}
-                        {rankAbove.name}
+                        {t('dossier.ptsBehind', {
+                          points: formatPoints(Math.max(0, rankAbove.points - entry.points)),
+                          name: rankAbove.name,
+                        })}
                       </span>
                     </div>
                   )}
@@ -434,16 +445,16 @@ export function PlayerDossierDrawer({
 
             {/* Live Points Breakdown (Best 10 of 52 Weeks) */}
             {(loading || (profile?.liveBreakdown && profile.liveBreakdown.items.length > 0)) && (
-              <section aria-label="Live points breakdown" className={`${isMobile ? 'p-4' : 'px-6 py-5'} space-y-3`}>
+              <section aria-label={t('dossier.liveBreakdownAria')} className={`${isMobile ? 'p-4' : 'px-6 py-5'} space-y-3`}>
                 <div className="flex items-baseline justify-between gap-2">
                   <h2 className="text-body font-bold text-[var(--text-primary)]">
-                    Live points breakdown
+                    {t('dossier.liveBreakdownTitle')}
                   </h2>
                   {profile?.liveBreakdown && (
                     <span className="text-label text-[var(--text-muted)] tabular-nums shrink-0">
-                      Best {profile.liveBreakdown.countedSlots} of 52 wks
+                      {t('dossier.bestOf52', { slots: profile.liveBreakdown.countedSlots })}
                       {profile.liveBreakdown.tournamentsCount
-                        ? ` · ${profile.liveBreakdown.tournamentsCount} played`
+                        ? t('dossier.playedCount', { count: profile.liveBreakdown.tournamentsCount })
                         : ''}
                     </span>
                   )}
@@ -473,13 +484,13 @@ export function PlayerDossierDrawer({
                       {/* Official -> Live Delta -> Live Total formula strip */}
                       <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
                         <div className="px-4 sm:px-6 py-2.5">
-                          <p className="text-compact text-[var(--text-muted)]">Official</p>
+                          <p className="text-compact text-[var(--text-muted)]">{t('dossier.official')}</p>
                           <p className="text-body font-semibold tabular-nums text-[var(--text-secondary)]">
                             {formatPoints(bd.officialPoints)}
                           </p>
                         </div>
                         <div className="px-4 sm:px-6 py-2.5">
-                          <p className="text-compact text-[var(--text-muted)]">This week</p>
+                          <p className="text-compact text-[var(--text-muted)]">{t('dossier.thisWeek')}</p>
                           <p
                             className={`text-body font-semibold tabular-nums ${
                               bd.projectedDelta > 0
@@ -497,7 +508,7 @@ export function PlayerDossierDrawer({
                           </p>
                         </div>
                         <div className="px-4 sm:px-6 py-2.5">
-                          <p className="text-compact text-[var(--text-muted)]">Live total</p>
+                          <p className="text-compact text-[var(--text-muted)]">{t('dossier.liveTotal')}</p>
                           <p className="text-body font-bold tabular-nums text-[var(--accent-court-ink)]">
                             {formatPoints(bd.livePoints)}
                           </p>
@@ -546,7 +557,7 @@ export function PlayerDossierDrawer({
                                   <p className="text-compact text-[var(--text-muted)] flex flex-wrap items-center gap-x-1.5">
                                     <span>{item.level}</span>
                                     <span aria-hidden="true">·</span>
-                                    <span>{item.round}</span>
+                                    <span>{translateRoundLabel(item.round)}</span>
                                     {item.date && (
                                       <>
                                         <span aria-hidden="true">·</span>
@@ -564,7 +575,7 @@ export function PlayerDossierDrawer({
                                           : 'text-[var(--text-muted)]'
                                       }`}
                                     >
-                                      {item.note}
+                                      {translateBreakdownNote(item.note)}
                                     </p>
                                   )}
                                 </div>
@@ -584,7 +595,7 @@ export function PlayerDossierDrawer({
 
                         {bd.reconciliationDelta !== 0 && (
                           <div className="px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-compact bg-[var(--surface-subtle)] text-[var(--text-muted)]">
-                            <span className="pl-7">BWF prize-tier and V5/V6 adjustment</span>
+                            <span className="pl-7">{t('dossier.reconciliationNote')}</span>
                             <span className="font-semibold tabular-nums">
                               {bd.reconciliationDelta > 0
                                 ? `+${formatPoints(bd.reconciliationDelta)}`
@@ -598,7 +609,7 @@ export function PlayerDossierDrawer({
                       {droppedItems.length > 0 && (
                         <div className="border-t border-[var(--border-subtle)] bg-[var(--status-down-soft)] divide-y divide-[var(--border-subtle)]">
                           <div className="px-4 sm:px-6 py-2 text-label font-semibold text-[var(--status-down)]">
-                            Removed from Top 10 this week
+                            {t('dossier.removedFromTop10')}
                           </div>
                           {droppedItems.map((item, idx) => (
                             <div
@@ -614,12 +625,12 @@ export function PlayerDossierDrawer({
                                     {item.tournament}
                                   </p>
                                   <p className="text-compact text-[var(--text-muted)]">
-                                    {item.level} · {item.round}
+                                    {item.level} · {translateRoundLabel(item.round)}
                                     {item.date ? ` · ${formatPeakDate(item.date)}` : ''}
                                   </p>
                                   {item.note && (
                                     <p className="text-compact text-[var(--status-down)] font-medium mt-0.5">
-                                      {item.note}
+                                      {translateBreakdownNote(item.note)}
                                     </p>
                                   )}
                                 </div>
@@ -635,10 +646,10 @@ export function PlayerDossierDrawer({
                       {/* Live Total Footer Row */}
                       <div className="px-4 sm:px-6 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] flex items-center justify-between gap-3">
                         <span className="text-label font-semibold text-[var(--text-secondary)]">
-                          Live projected total
+                          {t('dossier.liveProjectedTotal')}
                         </span>
                         <span className="text-body font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatPoints(bd.livePoints)} pts
+                          {t('dossier.ptsValue', { points: formatPoints(bd.livePoints) })}
                         </span>
                       </div>
 
@@ -652,8 +663,13 @@ export function PlayerDossierDrawer({
                             className="w-full px-4 sm:px-6 py-2.5 text-label font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-court-ink)] hover:bg-[var(--surface-hover)] flex items-center justify-between transition-colors duration-150"
                           >
                             <span>
-                              {showOutsideTop10 ? 'Hide' : 'Show'} {outsideItems.length} other 52-week{' '}
-                              {outsideItems.length === 1 ? 'tournament' : 'tournaments'} outside Top 10
+                              {t(showOutsideTop10 ? 'dossier.hideOutside' : 'dossier.showOutside', {
+                                count: outsideItems.length,
+                                unit:
+                                  outsideItems.length === 1
+                                    ? t('dossier.tournamentSingular')
+                                    : t('dossier.tournamentPlural'),
+                              })}
                             </span>
                             {showOutsideTop10 ? (
                               <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
@@ -678,12 +694,12 @@ export function PlayerDossierDrawer({
                                         {item.tournament}
                                       </p>
                                       <p className="text-compact text-[var(--text-muted)]">
-                                        {item.level} · {item.round}
+                                        {item.level} · {translateRoundLabel(item.round)}
                                         {item.date ? ` · ${formatPeakDate(item.date)}` : ''}
                                       </p>
                                       {item.note && (
                                         <p className="text-compact text-[var(--text-muted)] mt-0.5">
-                                          {item.note}
+                                          {translateBreakdownNote(item.note)}
                                         </p>
                                       )}
                                     </div>
@@ -703,21 +719,22 @@ export function PlayerDossierDrawer({
 
                 {profile?.liveBreakdown?.note && !loading && (
                   <p className="text-compact text-[var(--text-muted)] leading-relaxed">
-                    {profile.liveBreakdown.note}
+                    {translateBreakdownNote(profile.liveBreakdown.note)}
                   </p>
                 )}
               </section>
             )}
 
             {/* Live Grounded Bio & Tour Results */}
-            <section aria-label="Athlete profile and 2026 tour results" className={`${isMobile ? 'p-4' : 'px-6 py-5'} space-y-5`}>
+            <section aria-label={t('dossier.profileSectionAria')} className={`${isMobile ? 'p-4' : 'px-6 py-5'} space-y-5`}>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-body font-bold text-[var(--text-primary)]">
-                  Athlete profile and 2026 BWF World Tour results
+                  {t('dossier.profileTitle')}
                 </h2>
                 {profile?.careerHighRank && (
                   <span className="text-label text-[var(--text-muted)] shrink-0">
-                    Peak: <strong className="text-[var(--text-primary)]">{profile.careerHighRank}</strong>
+                    {t('dossier.peakLabel')}{' '}
+                    <strong className="text-[var(--text-primary)]">{profile.careerHighRank}</strong>
                   </span>
                 )}
               </div>
@@ -747,7 +764,7 @@ export function PlayerDossierDrawer({
                     onClick={() => setRetryNonce((n) => n + 1)}
                     className="px-3 py-1 text-label font-semibold text-[var(--accent-court-ink)] hover:bg-[var(--accent-court-soft)] rounded-md transition-colors duration-150 shrink-0"
                   >
-                    Retry
+                    {t('dossier.retry')}
                   </button>
                 </div>
               )}
@@ -772,7 +789,7 @@ export function PlayerDossierDrawer({
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-label font-medium text-[var(--text-muted)] hover:text-[var(--accent-court)] transition-colors duration-150 shrink-0"
                                   >
-                                    <span>Bio</span>
+                                    <span>{t('dossier.bio')}</span>
                                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                                   </a>
                                 )}
@@ -790,13 +807,17 @@ export function PlayerDossierDrawer({
 
                     {profile.tourSummary && (
                       <p>
-                        <span className="font-semibold text-[var(--text-primary)]">Tour summary: </span>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {t('dossier.tourSummary')}
+                        </span>
                         {profile.tourSummary}
                       </p>
                     )}
                     {profile.playingStyle && (
                       <p>
-                        <span className="font-semibold text-[var(--text-primary)]">Playing style: </span>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {t('dossier.playingStyle')}
+                        </span>
                         {profile.playingStyle}
                       </p>
                     )}
@@ -806,33 +827,33 @@ export function PlayerDossierDrawer({
                   {profile.recentTournaments.length > 0 && (
                     <div className="space-y-2">
                       <h3 className="text-label font-semibold text-[var(--text-muted)]">
-                        2026 BWF World Tour finishes
+                        {t('dossier.recentFinishes')}
                       </h3>
                       <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                        {profile.recentTournaments.map((t, idx) => (
+                        {profile.recentTournaments.map((item, idx) => (
                           <div
-                            key={`${t.tournament}-${idx}`}
+                            key={`${item.tournament}-${idx}`}
                             className="py-2.5 flex items-center justify-between gap-4 text-body"
                           >
                             <div className="min-w-0">
                               <p className="font-semibold text-[var(--text-primary)] truncate">
-                                {t.tournament}
+                                {item.tournament}
                               </p>
                               <p className="text-compact text-[var(--text-muted)]">
-                                {t.level}
-                                {t.date ? ` · ${t.date}` : ''}
+                                {item.level}
+                                {item.date ? ` · ${item.date}` : ''}
                               </p>
                             </div>
                             <span
                               className={`text-label font-semibold whitespace-nowrap shrink-0 ${
-                                t.result.toLowerCase().includes('win')
+                                item.result.toLowerCase().includes('win')
                                   ? 'text-[var(--status-up)]'
-                                  : t.result.toLowerCase().includes('runner')
+                                  : item.result.toLowerCase().includes('runner')
                                     ? 'text-[var(--accent-court-ink)]'
                                     : 'text-[var(--text-secondary)]'
                               }`}
                             >
-                              {t.result}
+                              {translateRoundLabel(item.result)}
                             </span>
                           </div>
                         ))}
@@ -844,7 +865,7 @@ export function PlayerDossierDrawer({
                   {profile.keyRivals.length > 0 && (
                     <div className="space-y-2">
                       <h3 className="text-label font-semibold text-[var(--text-muted)]">
-                        Closest ranking rivals
+                        {t('dossier.closestRivals')}
                       </h3>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-body">
                         {profile.keyRivals.map((rivalName) => {
@@ -873,7 +894,7 @@ export function PlayerDossierDrawer({
                   {/* Verified Sources */}
                   {profile.sources.length > 0 && (
                     <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5">
-                      <p className="text-compact text-[var(--text-muted)]">Verified sources</p>
+                      <p className="text-compact text-[var(--text-muted)]">{t('dossier.verifiedSources')}</p>
                       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                         {profile.sources.map((source) => {
                           const href = safeExternalHref(source.uri);

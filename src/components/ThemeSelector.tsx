@@ -1,24 +1,26 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useThemePreference } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
+import { useI18n, type TranslationKey } from '../lib/i18n';
 
 const OPTIONS: ReadonlyArray<{
   value: ThemePreference;
-  label: string;
+  labelKey: TranslationKey;
   icon: typeof Monitor;
 }> = [
-  { value: 'system', label: 'System', icon: Monitor },
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', labelKey: 'theme.system', icon: Monitor },
+  { value: 'light', labelKey: 'theme.light', icon: Sun },
+  { value: 'dark', labelKey: 'theme.dark', icon: Moon },
 ];
 
 export function ThemeSelector() {
   const { preference, setPreference } = useThemePreference();
+  const { t } = useI18n();
 
   return (
     <div
       role="radiogroup"
-      aria-label="Color theme"
+      aria-label={t('theme.ariaLabel')}
       className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--border-subtle)]"
     >
       {OPTIONS.map((opt) => {
@@ -38,7 +40,7 @@ export function ThemeSelector() {
             }`}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{opt.label}</span>
+            <span>{t(opt.labelKey)}</span>
           </button>
         );
       })}

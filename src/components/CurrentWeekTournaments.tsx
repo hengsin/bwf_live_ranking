@@ -2,14 +2,13 @@ import { useState } from 'react';
 import { Calendar, ChevronDown, ChevronUp, ExternalLink, FileText } from 'lucide-react';
 import type { CurrentWeekResponse } from '../types/rankings';
 import { formatPoints, safeExternalHref } from '../utils/countries';
+import { useI18n } from '../lib/i18n';
 
 interface CurrentWeekTournamentsProps {
   data: CurrentWeekResponse | null;
   loading: boolean;
   isMobile?: boolean;
 }
-
-const ROUND_COLUMNS = ['Winner', 'Finalist', '3-4 (SF)', '5-8 (QF)', '9-16', '17-32', '33-64'];
 
 type DisclosurePanel = 'none' | 'events' | 'points';
 
@@ -18,12 +17,23 @@ export function CurrentWeekTournaments({
   loading,
   isMobile = false,
 }: CurrentWeekTournamentsProps) {
+  const { t, translateTournamentStatus, translateWeekLabel } = useI18n();
   const [activePanel, setActivePanel] = useState<DisclosurePanel>('none');
+
+  const roundColumns = [
+    t('week.col.winner'),
+    t('week.col.finalist'),
+    t('week.col.sf'),
+    t('week.col.qf'),
+    '9-16',
+    '17-32',
+    '33-64',
+  ];
 
   if (loading && !data) {
     return (
       <section
-        aria-label="Current week BWF tournaments"
+        aria-label={t('week.sectionAria')}
         className="court-panel rounded-xl p-4 sm:p-5"
       >
         <div className="h-5 w-60 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -40,9 +50,11 @@ export function CurrentWeekTournaments({
   };
   const isExpanded = activePanel !== 'none';
 
+  const localizedWeek = translateWeekLabel(data.weekDisplay);
+
   return (
     <section
-      aria-label="Current week BWF tournaments"
+      aria-label={t('week.sectionAria')}
       className="court-panel rounded-xl overflow-hidden"
     >
       {/* Header Bar */}
@@ -56,14 +68,17 @@ export function CurrentWeekTournaments({
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-2 text-body font-semibold text-[var(--text-primary)]">
               <Calendar className="h-4 w-4 text-[var(--accent-court)] shrink-0" aria-hidden="true" />
-              <span className="truncate">Current week · {data.weekDisplay}</span>
+              <span className="truncate">{t('week.mobileTitle', { week: localizedWeek })}</span>
             </div>
             <p className="text-label text-[var(--text-muted)] tabular-nums truncate">
-              {data.tournaments.length} graded events · {formatPoints(data.totalMatchesProcessed)} live matches
+              {t('week.mobileMeta', {
+                events: data.tournaments.length,
+                matches: formatPoints(data.totalMatchesProcessed),
+              })}
             </p>
           </div>
           <span className="inline-flex items-center gap-1 text-label font-semibold text-[var(--accent-court-ink)] shrink-0">
-            <span>{isExpanded ? 'Hide' : 'Events'}</span>
+            <span>{isExpanded ? t('week.hide') : t('week.events')}</span>
             {isExpanded ? (
               <ChevronUp className="h-4 w-4" aria-hidden="true" />
             ) : (
@@ -80,13 +95,17 @@ export function CurrentWeekTournaments({
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body font-semibold text-[var(--text-primary)]">
               <Calendar className="h-4 w-4 text-[var(--accent-court)] shrink-0" aria-hidden="true" />
-              <span>Current tournament week</span>
+              <span>{t('week.desktopTitle')}</span>
               <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-              <span className="tabular-nums text-[var(--text-secondary)]">{data.weekDisplay}</span>
+              <span className="tabular-nums text-[var(--text-secondary)]">{localizedWeek}</span>
             </div>
             <p className="text-label text-[var(--text-muted)] tabular-nums">
-              Mon {data.weekStart} to Sun {data.weekEnd} · {data.tournaments.length} graded senior events ·{' '}
-              {formatPoints(data.totalMatchesProcessed)} live matches scored
+              {t('week.desktopMeta', {
+                start: data.weekStart,
+                end: data.weekEnd,
+                events: data.tournaments.length,
+                matches: formatPoints(data.totalMatchesProcessed),
+              })}
             </p>
           </div>
 
@@ -99,7 +118,7 @@ export function CurrentWeekTournaments({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                 >
-                  <span>BWF {data.year} calendar</span>
+                  <span>{t('week.bwfCalendar', { year: data.year })}</span>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </a>
               )}
@@ -116,7 +135,7 @@ export function CurrentWeekTournaments({
                   className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>BWF spec PDF</span>
+                  <span>{t('week.bwfSpecPdf')}</span>
                 </a>
               )}
             </div>
@@ -133,7 +152,9 @@ export function CurrentWeekTournaments({
                     : 'text-[var(--text-secondary)] border border-transparent hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span className="tabular-nums">Events ({data.tournaments.length})</span>
+                <span className="tabular-nums">
+                  {t('week.eventsCount', { count: data.tournaments.length })}
+                </span>
                 {activePanel === 'events' ? (
                   <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
@@ -150,7 +171,7 @@ export function CurrentWeekTournaments({
                     : 'text-[var(--text-secondary)] border border-transparent hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span>Points table</span>
+                <span>{t('week.pointsTable')}</span>
                 {activePanel === 'points' ? (
                   <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
@@ -173,7 +194,7 @@ export function CurrentWeekTournaments({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]"
               >
-                <span>Calendar</span>
+                <span>{t('week.calendarShort')}</span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             )}
@@ -188,7 +209,7 @@ export function CurrentWeekTournaments({
                 className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]"
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>BWF spec</span>
+                <span>{t('week.bwfSpecShort')}</span>
               </a>
             )}
           </div>
@@ -202,7 +223,7 @@ export function CurrentWeekTournaments({
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              Events
+              {t('week.events')}
             </button>
             <button
               type="button"
@@ -213,7 +234,7 @@ export function CurrentWeekTournaments({
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              Points table
+              {t('week.pointsTable')}
             </button>
           </div>
         </div>
@@ -224,23 +245,23 @@ export function CurrentWeekTournaments({
         <div className="bg-[var(--surface-subtle)] px-4 sm:px-6 py-4 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-label font-semibold text-[var(--text-primary)]">
-              Official BWF points distribution
+              {t('week.pointsTitle')}
             </h2>
             <span className="text-compact text-[var(--text-muted)]">
-              52-week rolling window · Best 10 graded tournaments count
+              {t('week.pointsSubtitle')}
             </span>
           </div>
-          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="BWF points distribution matrix">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t('week.pointsMatrixAria')}>
             <table className="w-full text-left border-collapse text-label">
               <caption className="sr-only">
-                Official BWF points awarded by tournament grade and round
+                {t('week.pointsCaption')}
               </caption>
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                   <th scope="col" className="py-2 pr-4 font-semibold">
-                    BWF grade and level
+                    {t('week.gradeAndLevel')}
                   </th>
-                  {ROUND_COLUMNS.map((col) => (
+                  {roundColumns.map((col) => (
                     <th key={col} scope="col" className="py-2 px-2.5 text-right font-semibold whitespace-nowrap">
                       {col}
                     </th>
@@ -277,64 +298,64 @@ export function CurrentWeekTournaments({
       {activePanel === 'events' &&
         (data.tournaments.length === 0 ? (
           <div className="px-4 sm:px-6 py-5 sm:py-6 text-body text-[var(--text-muted)]">
-            No BWF senior graded tournaments are scheduled during {data.weekDisplay}.
+            {t('week.noEvents', { week: localizedWeek })}
           </div>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
-            {data.tournaments.map((t) => {
-              const sourceHref = safeExternalHref(t.sourceUrl);
-              const bwfHref = safeExternalHref(t.bwfResultsUrl);
+            {data.tournaments.map((item) => {
+              const sourceHref = safeExternalHref(item.sourceUrl);
+              const bwfHref = safeExternalHref(item.bwfResultsUrl);
               return (
                 <div
-                  key={t.id}
+                  key={item.id}
                   className="px-4 sm:px-6 py-3.5 flex flex-col gap-1.5 md:flex-row md:items-center md:justify-between hover:bg-[var(--surface-row-hover)] transition-colors duration-150"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="text-body font-semibold text-[var(--text-primary)] truncate">
-                        {t.name}
+                        {item.name}
                       </span>
                       <span className="text-label font-semibold text-[var(--accent-court-ink)] whitespace-nowrap">
-                        {t.levelLabel}
+                        {item.levelLabel}
                       </span>
                       <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
                       <span
                         className={`text-label font-medium whitespace-nowrap ${
-                          t.status === 'Completed'
+                          item.status === 'Completed'
                             ? 'text-[var(--text-muted)]'
                             : 'text-[var(--status-up)]'
                         }`}
                       >
-                        {t.status}
+                        {translateTournamentStatus(item.status)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-[var(--text-muted)] tabular-nums">
-                      <span>{t.startDate} to {t.endDate}</span>
-                      {t.host && (
+                      <span>{t('week.dateRange', { start: item.startDate, end: item.endDate })}</span>
+                      {item.host && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{t.host}</span>
+                          <span>{item.host}</span>
                         </>
                       )}
-                      {t.prizeMoney && (
+                      {item.prizeMoney && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{t.prizeMoney}</span>
+                          <span>{item.prizeMoney}</span>
                         </>
                       )}
                       <span aria-hidden="true">·</span>
-                      <span>{t.matchCount} matches parsed</span>
+                      <span>{t('week.matchesParsed', { count: item.matchCount })}</span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-label shrink-0">
                     <div className="tabular-nums text-[var(--text-secondary)]">
-                      <span className="text-[var(--text-muted)] mr-1">W / F / SF:</span>
-                      <strong className="text-[var(--text-primary)]">{formatPoints(t.winnerPoints)}</strong>
+                      <span className="text-[var(--text-muted)] mr-1">{t('week.wfSf')}</span>
+                      <strong className="text-[var(--text-primary)]">{formatPoints(item.winnerPoints)}</strong>
                       <span className="text-[var(--text-muted)]"> / </span>
-                      <span>{formatPoints(t.runnerUpPoints)}</span>
+                      <span>{formatPoints(item.runnerUpPoints)}</span>
                       <span className="text-[var(--text-muted)]"> / </span>
-                      <span>{formatPoints(t.semiPoints)}</span>
+                      <span>{formatPoints(item.semiPoints)}</span>
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -345,7 +366,7 @@ export function CurrentWeekTournaments({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 font-semibold text-[var(--accent-court-ink)] hover:text-[var(--accent-court)] transition-colors duration-150 whitespace-nowrap"
                         >
-                          <span>Live results</span>
+                          <span>{t('week.liveResults')}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </a>
                       )}
@@ -356,7 +377,7 @@ export function CurrentWeekTournaments({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 whitespace-nowrap"
                         >
-                          <span>BWF page</span>
+                          <span>{t('week.bwfPage')}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </a>
                       )}

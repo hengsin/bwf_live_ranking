@@ -1,5 +1,6 @@
 import { Scale, Star, Trophy } from 'lucide-react';
 import type { WorkspaceView } from '../types/rankings';
+import { useI18n } from '../lib/i18n';
 
 interface MobileBottomNavProps {
   activeView: WorkspaceView;
@@ -14,6 +15,8 @@ export function MobileBottomNav({
   compareCount,
   onSelectView,
 }: MobileBottomNavProps) {
+  const { t } = useI18n();
+
   const items: Array<{
     view: WorkspaceView;
     label: string;
@@ -22,18 +25,18 @@ export function MobileBottomNav({
   }> = [
     {
       view: 'rankings',
-      label: 'Standings',
+      label: t('mobileNav.standings'),
       icon: Trophy,
     },
     {
       view: 'compare',
-      label: 'Head-to-head',
+      label: t('mobileNav.headToHead'),
       icon: Scale,
       countLabel: compareCount > 0 ? `${compareCount}/2` : undefined,
     },
     {
       view: 'watchlist',
-      label: 'Watchlist',
+      label: t('mobileNav.watchlist'),
       icon: Star,
       countLabel: watchlistCount > 0 ? String(watchlistCount) : undefined,
     },
@@ -41,7 +44,7 @@ export function MobileBottomNav({
 
   return (
     <nav
-      aria-label="Primary mobile navigation"
+      aria-label={t('mobileNav.ariaLabel')}
       className="fixed bottom-0 inset-x-0 z-30 bg-[var(--surface-panel)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] pb-safe px-safe transition-colors duration-150"
     >
       <div className="grid grid-cols-3 h-[58px] max-w-xl mx-auto">
