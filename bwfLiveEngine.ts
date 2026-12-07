@@ -14,7 +14,9 @@ import {
   fetchExtranetCurrentWeekDataset,
   fetchExtranetRankingBreakdown,
   getCachedExtranetPlayerData,
+  getExtranetTournamentWeekWindow,
   isChromiumClientRuntime,
+  setExtranetOfficialRankingsDate,
 } from './bwfExtranet.ts';
 import type {
   ExtranetBreakdownTournament,
@@ -255,17 +257,43 @@ function formatUtcIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function getCurrentTournamentWeekWindow(now: Date = new Date()): TournamentWeekWindow {
-  // Use UTC calendar date (e.g., Sunday 2026-11-29 => Mon 2026-11-23 .. Sun 2026-11-29)
-  const utcMidday = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0),
+let latestOfficialRankingsAsOfDate: string | null = null;
+
+/**
+ * Records the latest published official BWF World Rankings `asOfDate` (YYYY-MM-DD).
+ * If this updates the active live tournament week (e.g. when BWF publishes Tuesday's new
+ * official ranking list), invalidates the cached live week dataset immediately.
+ */
+export function setOfficialRankingsAsOfDate(asOfDate: string | null | undefined): void {
+  if (typeof asOfDate !== 'string') return;
+  const trimmed = asOfDate.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return;
+  if (latestOfficialRankingsAsOfDate === trimmed) return;
+
+  const prevWeekStart = getCurrentTournamentWeekWindow().weekStart;
+  latestOfficialRankingsAsOfDate = trimmed;
+  setExtranetOfficialRankingsDate(trimmed);
+  const nextWeekStart = getCurrentTournamentWeekWindow().weekStart;
+
+  if (prevWeekStart !== nextWeekStart) {
+    liveWeekCache = null;
+    liveWeekInFlight = null;
+  }
+}
+
+export function getCurrentTournamentWeekWindow(
+  now: Date = new Date(),
+  officialAsOfDate?: string | null,
+): TournamentWeekWindow {
+  // Align live week with the Tuesday official BWF World Rankings publication cycle:
+  // On Monday (and Tuesday before BWF publishes the new list), keep the prior Mon–Sun
+  // week's completed tournaments active in Live Rankings.
+  const base = getExtranetTournamentWeekWindow(
+    now,
+    officialAsOfDate ?? latestOfficialRankingsAsOfDate,
   );
-  const utcDay = utcMidday.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
-  const daysSinceMonday = (utcDay + 6) % 7;
-
-  const monday = new Date(utcMidday);
-  monday.setUTCDate(utcMidday.getUTCDate() - daysSinceMonday);
-
+  const [my, mm, md] = base.weekStart.split('-').map(Number);
+  const monday = new Date(Date.UTC(my, mm - 1, md, 12, 0, 0));
   const sunday = new Date(monday);
   sunday.setUTCDate(monday.getUTCDate() + 6);
 
@@ -276,10 +304,10 @@ export function getCurrentTournamentWeekWindow(now: Date = new Date()): Tourname
     dailyDates.push(formatUtcIsoDate(dt));
   }
 
-  const weekStart = formatUtcIsoDate(monday);
-  const weekEnd = formatUtcIsoDate(sunday);
-  const todayIso = formatUtcIsoDate(utcMidday);
-  const year = monday.getUTCFullYear();
+  const weekStart = base.weekStart;
+  const weekEnd = base.weekEnd;
+  const todayIso = base.todayIso;
+  const year = base.year;
 
   const fmtShort = (d: Date) =>
     d.toLocaleDateString('en-US', {
@@ -3798,7 +3826,9 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           bwfDirect.tournaments.find((t) =>
             t.name.toLowerCase().includes(slug.split('-')[0] ?? ''),
           )?.resultsUrl ??
-          `https://bwfbadminton.com/tournament/${slug}/results/${window.todayIso}`;
+          `https://bwfbadminton.com/tournament/${slug}/results/${
+            window.todayIso <= window.weekEnd ? window.todayIso : window.weekEnd
+          }`;
 
         const sourceUrl = item.extranet
           ? item.extranet.bwfResultsUrl

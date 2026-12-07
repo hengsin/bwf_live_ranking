@@ -17,6 +17,7 @@ import {
   loadLiveWeekDataset,
   matchAllPlayerRecords,
   matchPlayerRecord,
+  setOfficialRankingsAsOfDate,
   shortBwfLevelLabel,
 } from './bwfLiveEngine.ts';
 import type {
@@ -435,13 +436,18 @@ export function ingestExtranetRankingsPayload(
     finalEntries = [...sanitized].sort((a, b) => a.rank - b.rank);
   }
 
+  const resolvedAsOfDate = asOfDate ?? existing?.asOfDate ?? null;
+  if (resolvedAsOfDate) {
+    setOfficialRankingsAsOfDate(resolvedAsOfDate);
+  }
+
   extranetRankingsCache.set(discipline, {
     expiresAt: Date.now() + RANKINGS_TTL_MS,
     data: {
       discipline: discipline as ExtranetDisciplineCode,
       totalCount: finalTotal,
       weekLabel: weekLabel ?? existing?.weekLabel ?? null,
-      asOfDate: asOfDate ?? existing?.asOfDate ?? null,
+      asOfDate: resolvedAsOfDate,
       fetchedAt,
       mode,
       entries: finalEntries,
@@ -488,6 +494,9 @@ async function loadExtranetRankings(
   })
     .then((payload) => {
       if (payload && payload.entries.length > 0) {
+        if (payload.asOfDate) {
+          setOfficialRankingsAsOfDate(payload.asOfDate);
+        }
         extranetRankingsCache.set(discipline, {
           expiresAt: Date.now() + RANKINGS_TTL_MS,
           data: payload,
@@ -1156,6 +1165,7 @@ function parseBadmintonPeopleWorldRankings(html: string): BadmintonPeopleSnapsho
     const mm = BP_MONTH_NUM[monthName.toLowerCase()];
     if (mm) {
       asOfDate = `${year}-${mm}-${day}`;
+      setOfficialRankingsAsOfDate(asOfDate);
     }
     weekLabel = `BWF World Rankings · ${updatedMatch[1]} ${monthName} ${year}`;
   }

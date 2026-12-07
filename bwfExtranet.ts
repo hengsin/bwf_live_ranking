@@ -206,24 +206,80 @@ function getIsoDateRange(startIso: string, endIso: string): string[] {
   return dates;
 }
 
-export function getExtranetTournamentWeekWindow(now = new Date()): {
+let latestExtranetOfficialAsOfDate: string | null = null;
+
+export function setExtranetOfficialRankingsDate(asOfDate: string | null | undefined): void {
+  if (typeof asOfDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate.trim())) {
+    latestExtranetOfficialAsOfDate = asOfDate.trim();
+  }
+}
+
+export function getExtranetOfficialRankingsDate(): string | null {
+  return latestExtranetOfficialAsOfDate;
+}
+
+function getMondayOfIsoDateUtc(isoDate: string): Date | null {
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0));
+  if (Number.isNaN(dt.getTime())) return null;
+  const day = dt.getUTCDay();
+  dt.setUTCDate(dt.getUTCDate() - ((day + 6) % 7));
+  return dt;
+}
+
+/**
+ * Computes the active BWF Live Ranking tournament week window (Mon–Sun).
+ * Official BWF World Rankings publish every Tuesday, absorbing the prior Mon–Sun week's
+ * tournaments. On Monday (and on Tuesday before the new official ranking is published),
+ * the live ranking MUST still project the prior Mon–Sun week's completed tournaments
+ * onto the latest published official rankings until BWF publishes the new Tuesday list.
+ */
+export function getExtranetTournamentWeekWindow(
+  now = new Date(),
+  officialAsOfDate?: string | null,
+): {
   year: number;
   weekStart: string;
   weekEnd: string;
   todayIso: string;
 } {
-  const utc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const day = utc.getUTCDay(); // 0=Sun..6=Sat
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  const monday = new Date(utc);
-  monday.setUTCDate(utc.getUTCDate() + diffToMonday);
+  const utcMidday = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0),
+  );
+  const day = utcMidday.getUTCDay(); // 0=Sun, 1=Mon, 2=Tue, ..., 6=Sat
+  const calendarMonday = new Date(utcMidday);
+  calendarMonday.setUTCDate(utcMidday.getUTCDate() - ((day + 6) % 7));
+
+  const resolvedAsOf = officialAsOfDate ?? latestExtranetOfficialAsOfDate;
+  let monday = new Date(calendarMonday);
+
+  if (resolvedAsOf) {
+    const asOfMonday = getMondayOfIsoDateUtc(resolvedAsOf);
+    if (asOfMonday) {
+      const weekDiffDays = Math.round(
+        (calendarMonday.getTime() - asOfMonday.getTime()) / (24 * 60 * 60 * 1000),
+      );
+      if (weekDiffDays === 7 && (day === 1 || day === 2)) {
+        // Official BWF rankings are still from last Tuesday -> keep last week's tournaments live
+        monday = asOfMonday;
+      } else if (weekDiffDays > 7 && day === 1) {
+        monday.setUTCDate(calendarMonday.getUTCDate() - 7);
+      }
+    }
+  } else if (day === 1 || (day === 2 && now.getUTCHours() < 9)) {
+    // Before official ranking asOfDate is known: BWF never publishes on Monday (and usually
+    // publishes Tuesday morning UTC), so Monday / early Tuesday belongs to the pending prior week.
+    monday.setUTCDate(calendarMonday.getUTCDate() - 7);
+  }
+
   const sunday = new Date(monday);
   sunday.setUTCDate(monday.getUTCDate() + 6);
   return {
     year: monday.getUTCFullYear(),
     weekStart: monday.toISOString().slice(0, 10),
     weekEnd: sunday.toISOString().slice(0, 10),
-    todayIso: utc.toISOString().slice(0, 10),
+    todayIso: utcMidday.toISOString().slice(0, 10),
   };
 }
 
@@ -621,7 +677,7 @@ export async function fetchExtranetCurrentWeekDataset(
             detail?.tmtLink ?? cand.url,
             cand.id,
             slug,
-            window.todayIso,
+            window.todayIso <= endDate ? window.todayIso : endDate,
           );
 
           return {
@@ -1319,6 +1375,9 @@ export function parseExtranetRankingTableResponse(
     (typeof resultsObj?.publication_date === 'string' && resultsObj.publication_date) ||
     '';
   const asOfDate = extractIsoDate(rawDate) || null;
+  if (asOfDate) {
+    setExtranetOfficialRankingsDate(asOfDate);
+  }
   const weekLabel =
     (typeof pubObj?.name === 'string' && pubObj.name.trim()) ||
     (typeof root?.week === 'string' && root.week.trim()) ||
