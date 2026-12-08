@@ -212,6 +212,9 @@ export function RankingsTable({
     }
 
     const roundText = pw.roundLabel ? translateRoundLabel(pw.roundLabel) : null;
+    const compactTournamentName = pw.tournamentName
+      ? pw.tournamentName.replace(/\s+20\d{2}$/, '').trim()
+      : null;
     const rankSummary =
       pw.rankChange > 0 ? `+${pw.rankChange}` : pw.rankChange < 0 ? `${pw.rankChange}` : '0';
     const ptsSummary =
@@ -232,20 +235,23 @@ export function RankingsTable({
     tooltipParts.push(`${rankSummary} · ${ptsSummary}`);
 
     return (
-      <div className="flex flex-col items-end gap-0.5" title={tooltipParts.join(' | ')}>
-        <div className="flex items-center justify-end gap-1.5 text-label tabular-nums whitespace-nowrap">
+      <div
+        className="w-full max-w-[124px] ml-auto overflow-hidden text-right leading-tight space-y-0.5"
+        title={tooltipParts.join(' | ')}
+      >
+        <div className="flex items-center justify-end gap-1 text-compact tabular-nums whitespace-nowrap">
           {pw.rankChange > 0 ? (
-            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--status-up)]">
+            <span className="inline-flex items-center font-semibold text-[var(--status-up)]">
               <ArrowUp className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>+{pw.rankChange}</span>
             </span>
           ) : pw.rankChange < 0 ? (
-            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--status-down)]">
+            <span className="inline-flex items-center font-semibold text-[var(--status-down)]">
               <ArrowDown className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>{pw.rankChange}</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-0.5 text-[var(--text-muted)]">
+            <span className="inline-flex items-center text-[var(--text-muted)]">
               <Minus className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>0</span>
             </span>
@@ -262,22 +268,17 @@ export function RankingsTable({
               {formatPoints(pw.pointsDelta)}
             </span>
           ) : (
-            <span className="text-[var(--text-muted)]">0 {t('table.ptsUnit')}</span>
+            <span className="text-[var(--text-muted)]">0</span>
           )}
         </div>
-        {pw.tournamentName && (
-          <div className="flex items-center justify-end gap-1 text-compact text-[var(--text-muted)] max-w-[215px]">
-            <span className="truncate">{pw.tournamentName}</span>
-            {roundText && (
-              <>
-                <span aria-hidden="true" className="shrink-0">
-                  ·
-                </span>
-                <span className="shrink-0 font-semibold text-[var(--text-secondary)]">
-                  {roundText}
-                </span>
-              </>
-            )}
+        {compactTournamentName && (
+          <div className="text-compact text-[var(--text-muted)] truncate">
+            {compactTournamentName}
+          </div>
+        )}
+        {roundText && (
+          <div className="text-compact font-semibold text-[var(--text-secondary)] truncate">
+            {roundText}
           </div>
         )}
       </div>
@@ -961,7 +962,7 @@ export function RankingsTable({
                     {renderSortIcon('name')}
                   </button>
                 </th>
-                <th scope="col" aria-sort={getAriaSort('countryCode')} className="py-3 px-3 min-w-[140px]">
+                <th scope="col" aria-sort={getAriaSort('countryCode')} className="py-3 px-2.5 w-20">
                   <button
                     type="button"
                     aria-description={t('table.sortableAria')}
@@ -1018,7 +1019,7 @@ export function RankingsTable({
                     <th
                       scope="col"
                       title={t('table.col.lastWeekTitle')}
-                      className="py-3 px-3 text-right min-w-[180px] whitespace-nowrap"
+                      className="py-3 px-2.5 text-right w-32 max-w-[136px] whitespace-nowrap"
                     >
                       {t('table.col.lastWeek')}
                     </th>
@@ -1057,7 +1058,7 @@ export function RankingsTable({
                     <th
                       scope="col"
                       title={t('table.col.lastWeekTitle')}
-                      className="py-3 px-3 text-right min-w-[185px] whitespace-nowrap"
+                      className="py-3 px-2.5 text-right w-32 max-w-[136px] whitespace-nowrap"
                     >
                       {t('table.col.lastWeek')}
                     </th>
@@ -1110,8 +1111,8 @@ export function RankingsTable({
                     <td className="py-3 px-3">
                       <div className="h-4 w-44 rounded bg-[var(--surface-subtle)] animate-pulse" />
                     </td>
-                    <td className="py-3 px-3">
-                      <div className="h-4 w-24 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                    <td className="py-3 px-2.5">
+                      <div className="h-4 w-12 rounded bg-[var(--surface-subtle)] animate-pulse" />
                     </td>
                     <td className="py-3 px-3">
                       <div className="ml-auto h-4 w-20 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -1127,8 +1128,8 @@ export function RankingsTable({
                         <td className="py-3 px-3 hidden lg:table-cell">
                           <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
                         </td>
-                        <td className="py-3 px-3">
-                          <div className="ml-auto h-4 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        <td className="py-3 px-2.5 w-32">
+                          <div className="ml-auto h-4 w-20 rounded bg-[var(--surface-subtle)] animate-pulse" />
                         </td>
                         <td className="py-3 px-3 hidden xl:table-cell">
                           <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -1139,8 +1140,8 @@ export function RankingsTable({
                         <td className="py-3 px-3 hidden md:table-cell">
                           <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
                         </td>
-                        <td className="py-3 px-3">
-                          <div className="ml-auto h-4 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        <td className="py-3 px-2.5 w-32">
+                          <div className="ml-auto h-4 w-20 rounded bg-[var(--surface-subtle)] animate-pulse" />
                         </td>
                         <td className="py-3 px-3 hidden lg:table-cell">
                           <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
@@ -1312,8 +1313,11 @@ export function RankingsTable({
                       </th>
 
                       {/* Nation */}
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                      <td className="py-3 px-2.5 whitespace-nowrap">
+                        <div
+                          className="flex items-center gap-1.5 text-[var(--text-secondary)]"
+                          title={getCountryName(entry.countryCode, entry.countryName)}
+                        >
                           <CountryFlag
                             code={entry.countryCode}
                             name={entry.countryName}
@@ -1321,9 +1325,6 @@ export function RankingsTable({
                           />
                           <span className="text-label font-semibold text-[var(--text-primary)]">
                             {entry.countryCode}
-                          </span>
-                          <span className="text-label text-[var(--text-muted)] hidden sm:inline">
-                            {getCountryName(entry.countryCode, entry.countryName)}
                           </span>
                         </div>
                       </td>
@@ -1464,7 +1465,7 @@ export function RankingsTable({
                           </td>
 
                           {/* Previous Week Completed Tournament & Official Rank/Points Changes */}
-                          <td className="py-3 px-3 text-right">
+                          <td className="py-2.5 px-2.5 text-right w-32 max-w-[136px] overflow-hidden">
                             {renderPreviousWeekCell(entry.previousWeekResult)}
                           </td>
 
@@ -1513,7 +1514,7 @@ export function RankingsTable({
                           </td>
 
                           {/* Previous Week Completed Tournament & Official Rank/Points Changes */}
-                          <td className="py-3 px-3 text-right">
+                          <td className="py-2.5 px-2.5 text-right w-32 max-w-[136px] overflow-hidden">
                             {renderPreviousWeekCell(entry.previousWeekResult)}
                           </td>
 
