@@ -89,6 +89,20 @@ function getVisiblePageNumbers(currentPage: number, totalPages: number): Array<n
   return pages;
 }
 
+const BWF_SPONSOR_PREFIX_RE =
+  /^(?:(?:YONEX[- ]SUNRISE|YONEX|SUNRISE|HSBC|VICTOR|LI[- ]NING|DAIHATSU|PERODUA|PETRONAS|TOYOTA|KAPAL API(?: GROUP)?|SATHIO GROUP|KFF|CLASH ROYALE|PRINCESS SIRIVANNAVARI|TOTALENERGIES|ORLEN|FZ FORZA|FELET|BABOLAT|RSL|ASHAWAY|APACS|PROTECH|KAWASAKI|MIZUNO|BARFOOT\s*&\s*THOMPSON|CROWN GROUP|CELCOM AXIATA|DANISA|BLIBLI|BCA|BANK\s+NEGARA\s+INDONESIA|WONDR\s+BY\s+BNI|WONDR|BNI)\s+)+/i;
+
+function compactTournamentLabel(rawName: string): string {
+  const cleaned = rawName
+    .replace(BWF_SPONSOR_PREFIX_RE, '')
+    .replace(/\s+(?:presented|powered)\s+by\s+.+$/i, '')
+    .replace(/^20\d{2}\s+/, '')
+    .replace(/\s+20\d{2}$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || rawName.trim();
+}
+
 export function RankingsTable({
   discipline,
   mode,
@@ -213,7 +227,7 @@ export function RankingsTable({
 
     const roundText = pw.roundLabel ? translateRoundLabel(pw.roundLabel) : null;
     const compactTournamentName = pw.tournamentName
-      ? pw.tournamentName.replace(/\s+20\d{2}$/, '').trim()
+      ? compactTournamentLabel(pw.tournamentName)
       : null;
     const rankSummary =
       pw.rankChange > 0 ? `+${pw.rankChange}` : pw.rankChange < 0 ? `${pw.rankChange}` : '0';
@@ -802,8 +816,11 @@ export function RankingsTable({
                         {entry.previousWeekResult.tournamentName && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="truncate max-w-[140px]">
-                              {entry.previousWeekResult.tournamentName}
+                            <span
+                              className="truncate max-w-[140px]"
+                              title={entry.previousWeekResult.tournamentName}
+                            >
+                              {compactTournamentLabel(entry.previousWeekResult.tournamentName)}
                             </span>
                             {entry.previousWeekResult.roundLabel && (
                               <span className="font-semibold text-[var(--text-secondary)] shrink-0">
@@ -1282,8 +1299,11 @@ export function RankingsTable({
                           </div>
                           {mode === 'live' && entry.liveActivity && (
                             <div className="flex flex-wrap items-center gap-x-1.5 text-compact text-[var(--text-muted)]">
-                              <span className="truncate max-w-[210px]">
-                                {entry.liveActivity.tournamentName}
+                              <span
+                                className="truncate max-w-[210px]"
+                                title={entry.liveActivity.tournamentName}
+                              >
+                                {compactTournamentLabel(entry.liveActivity.tournamentName)}
                               </span>
                               <span aria-hidden="true">·</span>
                               <span
