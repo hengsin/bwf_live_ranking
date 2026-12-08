@@ -5,6 +5,7 @@ import {
   BWF_V6_POINTS_TABLE,
   BWF_V6_SPEC_URL,
   BWF_V6_SPEC_VERSION,
+  applyCompletedToFloorData,
   buildPlayerLivePointsBreakdown,
   classifyBwfGrade,
   computeLiveProjectionForEntry,
@@ -23,8 +24,10 @@ import {
 import type {
   DisciplineCode as LiveDisciplineCode,
   LivePointsBreakdown,
+  LiveWeekDataset,
   ParsedPriorTournament,
   PlayerFloorRequest,
+  PlayerFloorResult,
 } from './bwfLiveEngine.ts';
 import {
   fetchExtranetRankingsForDiscipline,
@@ -204,6 +207,10 @@ interface LiveActivityInfo {
   earnedPoints: number;
   expiringPoints: number;
   netPointsDelta: number;
+  isStillInTournament?: boolean;
+  nextRoundLabel?: string | null;
+  nextMatchPoints?: number | null;
+  maxTournamentPoints?: number | null;
   resultUrl: string;
   bwfResultsUrl: string;
 }
@@ -233,9 +240,22 @@ interface RankedEntry {
   earnedThisWeek?: number;
   expiringPoints?: number;
   projectedDelta?: number;
+  nextPoints?: number | null;
+  maxPoints?: number | null;
   tournamentsCount?: number;
   profileSlug?: string | null;
   liveActivity?: LiveActivityInfo | null;
+  previousWeekResult?: PreviousWeekResult | null;
+}
+
+interface PreviousWeekResult {
+  tournamentName: string | null;
+  roundLabel: string | null;
+  earnedPoints: number;
+  expiringPoints: number;
+  rankChange: number;
+  pointsDelta: number;
+  resultUrl?: string;
 }
 
 interface CountryFacet {
@@ -1913,6 +1933,290 @@ async function fetchWikiSummary(
   return null;
 }
 
+async function applyCompletedTournamentsToOfficialPool(params: {
+  pool: RankedEntry[];
+  discKey: LiveDisciplineCode;
+  liveWeek: LiveWeekDataset;
+  loadedCompleteCatalog: boolean;
+  preloadedFloors?: Map<string, PlayerFloorResult>;
+}): Promise<{
+  adjustedPool: RankedEntry[];
+  adjustedFloors: Map<string, PlayerFloorResult>;
+}> {
+  const { pool, discKey, liveWeek, loadedCompleteCatalog, preloadedFloors } = params;
+  const completedProgress = liveWeek.completedProgressByDiscipline[discKey] ?? [];
+  const completedExpiring = liveWeek.completedExpiringByDiscipline[discKey] ?? [];
+  const discPrevYearActive = liveWeek.prevYearActiveByDiscipline[discKey] ?? [];
+
+  const adjustedFloors = new Map<string, PlayerFloorResult>();
+  if (preloadedFloors) {
+    for (const [k, v] of preloadedFloors.entries()) {
+      adjustedFloors.set(k, v);
+    }
+  }
+
+  if (completedProgress.length === 0 && completedExpiring.length === 0) {
+    const withOfficialPrev: RankedEntry[] = pool.map((entry) => {
+      if (entry.rankChange === 0 && entry.pointsDelta === 0) {
+        return { ...entry, previousWeekResult: null };
+      }
+      return {
+        ...entry,
+        previousWeekResult: {
+          tournamentName: null,
+          roundLabel: null,
+          earnedPoints: 0,
+          expiringPoints: 0,
+          rankChange: entry.rankChange,
+          pointsDelta: entry.pointsDelta,
+        },
+      };
+    });
+    return { adjustedPool: withOfficialPrev, adjustedFloors };
+  }
+
+  // Fetch any missing 10th-best floors needed for players impacted by completed tournaments
+  const missingRequests: PlayerFloorRequest[] = [];
+  for (const entry of pool) {
+    if (adjustedFloors.has(entry.id)) continue;
+    const hasCompleted = Boolean(matchPlayerRecord(entry.name, completedProgress, entry.countryCode));
+    const matchedCompExp = matchAllPlayerRecords(entry.name, completedExpiring, entry.countryCode);
+    if (!hasCompleted && matchedCompExp.length === 0) continue;
+
+    const hasExtranetFloor = Boolean(
+      getExtranetPlayerFloor(discKey, entry.name, entry.countryCode),
+    );
+    const hasChromiumRawRow =
+      isChromiumClientRuntime() &&
+      Boolean(getCachedExtranetPlayerData(discKey, entry.name, entry.countryCode));
+    const isUnderTen = entry.tournamentsCount !== undefined && entry.tournamentsCount < 10;
+    if (!hasExtranetFloor && !hasChromiumRawRow && (!entry.profileSlug || isUnderTen)) {
+      continue;
+    }
+
+    const matchedPrevActive = matchAllPlayerRecords(
+      entry.name,
+      discPrevYearActive,
+      entry.countryCode,
+    );
+    const extraPriorScores = [
+      ...matchedPrevActive.map((r) => r.earnedPoints),
+      ...matchedCompExp.map((r) => r.expiringPoints),
+    ].filter((v) => v > 0);
+
+    missingRequests.push({
+      entryId: entry.id,
+      name: entry.name,
+      countryCode: entry.countryCode,
+      profileSlug: entry.profileSlug,
+      discipline: discKey,
+      officialPoints: entry.points,
+      tournamentsCount: entry.tournamentsCount,
+      extraPriorScores,
+    });
+  }
+
+  if (missingRequests.length > 0) {
+    const fetched = await fetchPlayersTenthBestFloors(
+      missingRequests,
+      liveWeek.completedWeekStart,
+    );
+    for (const [k, v] of fetched.entries()) {
+      adjustedFloors.set(k, v);
+    }
+  }
+
+  let anyPointsChanged = false;
+  const rawRankById = new Map<string, number>();
+  const rawPointsById = new Map<string, number>();
+  const compMetaById = new Map<
+    string,
+    {
+      tournamentName: string | null;
+      roundLabel: string | null;
+      earnedPoints: number;
+      expiringPoints: number;
+      resultUrl?: string;
+    }
+  >();
+
+  const updatedEntries: RankedEntry[] = pool.map((entry) => {
+    rawRankById.set(entry.id, entry.rank);
+    rawPointsById.set(entry.id, entry.points);
+    const rawFloor =
+      adjustedFloors.get(entry.id) ??
+      getExtranetPlayerFloor(discKey, entry.name, entry.countryCode) ??
+      null;
+    const matchedCompProg = matchAllPlayerRecords(entry.name, completedProgress, entry.countryCode);
+    const matchedCompExp = matchAllPlayerRecords(entry.name, completedExpiring, entry.countryCode);
+
+    if (matchedCompProg.length === 0 && matchedCompExp.length === 0) {
+      return entry;
+    }
+
+    const compProj = computeLiveProjectionForEntry(
+      {
+        id: entry.id,
+        rank: entry.rank,
+        name: entry.name,
+        countryCode: entry.countryCode,
+        points: entry.points,
+        tournamentsCount: entry.tournamentsCount,
+        exactTenthBest: rawFloor ? rawFloor.tenthBestFloor : null,
+        exactEleventhBest: rawFloor ? rawFloor.eleventhBestFloor : null,
+        floorData: rawFloor,
+        weekStart: liveWeek.completedWeekStart,
+      },
+      completedProgress,
+      completedExpiring,
+    );
+
+    const bestProg =
+      matchedCompProg.length > 0
+        ? [...matchedCompProg].sort((a, b) => b.earnedPoints - a.earnedPoints)[0]
+        : null;
+    const bestExp =
+      matchedCompExp.length > 0
+        ? [...matchedCompExp].sort((a, b) => b.expiringPoints - a.expiringPoints)[0]
+        : null;
+
+    compMetaById.set(entry.id, {
+      tournamentName: bestProg?.tournamentName ?? bestExp?.tournamentName ?? null,
+      roundLabel: bestProg?.roundLabel ?? bestExp?.lastYearFinish ?? null,
+      earnedPoints: bestProg?.earnedPoints ?? 0,
+      expiringPoints: compProj.expiringPoints,
+      resultUrl: bestProg?.resultUrl ?? bestExp?.resultUrl,
+    });
+
+    if (rawFloor) {
+      const nextFloor = applyCompletedToFloorData(
+        rawFloor,
+        compProj,
+        matchedCompProg,
+        matchedCompExp,
+        liveWeek.window.weekEnd,
+      );
+      if (nextFloor) {
+        adjustedFloors.set(entry.id, nextFloor);
+      }
+    }
+
+    if (compProj.projectedPoints !== entry.points) {
+      anyPointsChanged = true;
+    }
+
+    const playedCompletedCount = matchedCompProg.filter((p) => p.earnedPoints > 0).length;
+    const expiredCount = compProj.expiringPoints > 0 ? 1 : 0;
+    const nextTournamentsCount =
+      entry.tournamentsCount !== undefined
+        ? Math.max(0, entry.tournamentsCount + playedCompletedCount - expiredCount)
+        : undefined;
+
+    return {
+      ...entry,
+      points: compProj.projectedPoints,
+      pointsDelta: compProj.projectedDelta,
+      ...(nextTournamentsCount !== undefined ? { tournamentsCount: nextTournamentsCount } : {}),
+    };
+  });
+
+  if (!anyPointsChanged) {
+    const withPrev: RankedEntry[] = updatedEntries.map((entry) => {
+      const meta = compMetaById.get(entry.id) ?? null;
+      const hasPrev = Boolean(meta) || entry.rankChange !== 0 || entry.pointsDelta !== 0;
+      return {
+        ...entry,
+        previousWeekResult: hasPrev
+          ? {
+              tournamentName: meta?.tournamentName ?? null,
+              roundLabel: meta?.roundLabel ?? null,
+              earnedPoints: meta?.earnedPoints ?? 0,
+              expiringPoints: meta?.expiringPoints ?? 0,
+              rankChange: entry.rankChange,
+              pointsDelta: entry.pointsDelta,
+              resultUrl: meta?.resultUrl,
+            }
+          : null,
+      };
+    });
+    return { adjustedPool: withPrev, adjustedFloors };
+  }
+
+  let contiguousEndRank = Number.POSITIVE_INFINITY;
+  let contiguousMinPoints = 0;
+  if (!loadedCompleteCatalog && updatedEntries.length > 0) {
+    const byRaw = [...updatedEntries].sort(
+      (a, b) => (rawRankById.get(a.id) ?? a.rank) - (rawRankById.get(b.id) ?? b.rank),
+    );
+    let lastRank = 0;
+    let minPts = Number.POSITIVE_INFINITY;
+    for (const item of byRaw) {
+      const rRank = rawRankById.get(item.id) ?? item.rank;
+      if (lastRank > 0 && rRank - lastRank > 50) {
+        contiguousEndRank = lastRank;
+        contiguousMinPoints = Number.isFinite(minPts) ? minPts : 0;
+        break;
+      }
+      lastRank = rRank;
+      if (item.points < minPts) minPts = item.points;
+    }
+  }
+
+  updatedEntries.sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    return (rawRankById.get(a.id) ?? a.rank) - (rawRankById.get(b.id) ?? b.rank);
+  });
+
+  let prevRank = 1;
+  let prevPoints = -1;
+  const reranked: RankedEntry[] = updatedEntries.map((entry, idx) => {
+    const rawRank = rawRankById.get(entry.id) ?? entry.rank;
+    const rawPoints = rawPointsById.get(entry.id) ?? entry.points;
+    const isBelowPartialGap =
+      !loadedCompleteCatalog && rawRank > contiguousEndRank && entry.points < contiguousMinPoints;
+
+    let newRank: number;
+    if (isBelowPartialGap) {
+      newRank = rawRank;
+    } else if (idx > 0 && entry.points === prevPoints) {
+      newRank = prevRank;
+    } else {
+      newRank = idx + 1;
+    }
+
+    if (!isBelowPartialGap) {
+      prevRank = newRank;
+      prevPoints = entry.points;
+    }
+
+    const officialRankChange = rawRank - newRank;
+    const officialPointsDelta = entry.points - rawPoints;
+    const meta = compMetaById.get(entry.id) ?? null;
+    const hasPrev = Boolean(meta) || officialRankChange !== 0 || officialPointsDelta !== 0;
+
+    return {
+      ...entry,
+      rank: newRank,
+      previousRank: rawRank,
+      rankChange: officialRankChange,
+      pointsDelta: officialPointsDelta,
+      previousWeekResult: hasPrev
+        ? {
+            tournamentName: meta?.tournamentName ?? null,
+            roundLabel: meta?.roundLabel ?? null,
+            earnedPoints: meta?.earnedPoints ?? 0,
+            expiringPoints: meta?.expiringPoints ?? 0,
+            rankChange: officialRankChange,
+            pointsDelta: officialPointsDelta,
+            resultUrl: meta?.resultUrl,
+          }
+        : null,
+    };
+  });
+
+  return { adjustedPool: reranked, adjustedFloors };
+}
+
 export function handleCurrentWeekTournaments(
   query: Record<string, unknown> = {},
 ): Promise<ApiResult> {
@@ -1923,12 +2227,12 @@ export function handleCurrentWeekTournaments(
       const dataset = await loadLiveWeekDataset(forceRefresh);
 
       res.json({
-        weekStart: dataset.window.weekStart,
-        weekEnd: dataset.window.weekEnd,
-        todayIso: dataset.window.todayIso,
-        year: dataset.window.year,
-        weekDisplay: dataset.window.weekDisplay,
-        bwfCalendarUrl: dataset.window.bwfCalendarUrl,
+        weekStart: dataset.liveWindow.weekStart,
+        weekEnd: dataset.liveWindow.weekEnd,
+        todayIso: dataset.liveWindow.todayIso,
+        year: dataset.liveWindow.year,
+        weekDisplay: dataset.liveWindow.weekDisplay,
+        bwfCalendarUrl: dataset.liveWindow.bwfCalendarUrl,
         specUrl: BWF_V6_SPEC_URL,
         specVersion: BWF_V6_SPEC_VERSION,
         tournaments: dataset.tournaments,
@@ -2053,6 +2357,19 @@ export function handleRankings(
               for (const e of allBadonavi) {
                 if (e.points <= 0 && !matchPlayerRecord(e.name, discProgress, e.countryCode)) continue;
                 if (existingIndex.find(e.name, e.countryCode)) continue;
+                if (
+                  e.points > 0 &&
+                  basePool.some((b) => {
+                    if (b.rank !== e.rank || b.points !== e.points || b.countryCode !== e.countryCode) {
+                      return false;
+                    }
+                    const bToks = b.name.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((t) => t.length >= 3);
+                    const eToks = e.name.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((t) => t.length >= 3);
+                    return bToks.some((t) => eToks.includes(t));
+                  })
+                ) {
+                  continue;
+                }
                 const dedupKey = entryIdentityKey(e.name, e.countryCode);
                 if (seenExtraKeys.has(dedupKey)) continue;
                 seenExtraKeys.add(dedupKey);
@@ -2106,12 +2423,24 @@ export function handleRankings(
         };
 
         // Resolve exact 52-week 10th-best & 11th-best tournament floors (BWF Clause 2.2, 5.1 & 5.2)
+        // for players impacted by either completed tournaments (folded into Official) or ongoing live tournaments.
+        const discCompletedProgress = liveWeek.completedProgressByDiscipline[discKey] ?? [];
+        const discCompletedExpiring = liveWeek.completedExpiringByDiscipline[discKey] ?? [];
         const floorRequests: PlayerFloorRequest[] = [];
         for (const entry of basePool) {
-          const hasProgress = Boolean(matchPlayerRecord(entry.name, discProgress, entry.countryCode));
-          const matchedExpiringAll = matchAllPlayerRecords(entry.name, discExpiring, entry.countryCode);
-          const hasExpiring = matchedExpiringAll.length > 0;
-          if (!hasProgress && !hasExpiring) continue;
+          const hasOngoing = Boolean(matchPlayerRecord(entry.name, discProgress, entry.countryCode));
+          const hasCompleted = Boolean(
+            matchPlayerRecord(entry.name, discCompletedProgress, entry.countryCode),
+          );
+          const matchedLiveExp = matchAllPlayerRecords(entry.name, discExpiring, entry.countryCode);
+          const matchedCompExp = matchAllPlayerRecords(
+            entry.name,
+            discCompletedExpiring,
+            entry.countryCode,
+          );
+          if (!hasOngoing && !hasCompleted && matchedLiveExp.length === 0 && matchedCompExp.length === 0) {
+            continue;
+          }
 
           // Players with < 10 counted tournaments can still have 52-week expiring tournaments (Clause 2.2),
           // so never skip them when official BWF Extranet breakdown data is cached or directly fetchable.
@@ -2133,7 +2462,8 @@ export function handleRankings(
           );
           const extraPriorScores = [
             ...matchedPrevActive.map((r) => r.earnedPoints),
-            ...matchedExpiringAll.map((r) => r.expiringPoints),
+            ...matchedLiveExp.map((r) => r.expiringPoints),
+            ...matchedCompExp.map((r) => r.expiringPoints),
           ].filter((v) => v > 0);
 
           floorRequests.push({
@@ -2150,13 +2480,24 @@ export function handleRankings(
 
         const exactFloors =
           floorRequests.length > 0
-            ? await fetchPlayersTenthBestFloors(floorRequests, liveWeek.window.weekStart)
-            : new Map();
+            ? await fetchPlayersTenthBestFloors(floorRequests, liveWeek.completedWeekStart)
+            : new Map<string, PlayerFloorResult>();
 
-        // Apply BWF Section 5.3.3.1 V6.0 live points projection
-        const projectedPool: RankedEntry[] = basePool.map((entry) => {
+        // 1. Fold any completed tournaments into the Official baseline first (so completed tournaments
+        //    belong to Official rankings rather than Live).
+        const { adjustedPool: officialBaselinePool, adjustedFloors } =
+          await applyCompletedTournamentsToOfficialPool({
+            pool: basePool,
+            discKey,
+            liveWeek,
+            loadedCompleteCatalog,
+            preloadedFloors: exactFloors,
+          });
+
+        // 2. Apply BWF Section 5.3.3.1 V6.0 live points projection ONLY for ongoing tournaments
+        const projectedPool: RankedEntry[] = officialBaselinePool.map((entry) => {
           const floorData =
-            exactFloors.get(entry.id) ??
+            adjustedFloors.get(entry.id) ??
             getExtranetPlayerFloor(discKey, entry.name, entry.countryCode) ??
             null;
           const proj = computeLiveProjectionForEntry(
@@ -2170,7 +2511,7 @@ export function handleRankings(
               exactTenthBest: floorData ? floorData.tenthBestFloor : null,
               exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
               floorData,
-              weekStart: liveWeek.window.weekStart,
+              weekStart: liveWeek.liveWindow.weekStart,
             },
             discProgress,
             discExpiring,
@@ -2185,6 +2526,8 @@ export function handleRankings(
             earnedThisWeek: proj.earnedThisWeek,
             expiringPoints: proj.expiringPoints,
             projectedDelta: proj.projectedDelta,
+            nextPoints: proj.nextPoints,
+            maxPoints: proj.maxPoints,
             liveActivity: proj.liveActivity,
           };
         });
@@ -2250,7 +2593,7 @@ export function handleRankings(
         });
 
         const activePlayersCount = rerankedPool.filter(
-          (e) => (e.earnedThisWeek ?? 0) > 0 || (e.expiringPoints ?? 0) > 0,
+          (e) => Boolean(e.liveActivity) || (e.earnedThisWeek ?? 0) > 0 || (e.expiringPoints ?? 0) > 0,
         ).length;
 
         const hasBadonaviCatalog = Boolean(
@@ -2350,6 +2693,8 @@ export function handleRankings(
                     earnedThisWeek: proj.earnedThisWeek,
                     expiringPoints: proj.expiringPoints,
                     projectedDelta: proj.projectedDelta,
+                    nextPoints: proj.nextPoints,
+                    maxPoints: proj.maxPoints,
                     liveActivity: proj.liveActivity,
                     previousRank: entry.rank,
                     rankChange: computedChange,
@@ -2372,6 +2717,7 @@ export function handleRankings(
               entry.countryCode.toLowerCase().includes(search) ||
               entry.countryName.toLowerCase().includes(search) ||
               (entry.liveActivity?.tournamentName.toLowerCase().includes(search) ?? false) ||
+              (entry.previousWeekResult?.tournamentName?.toLowerCase().includes(search) ?? false) ||
               String(entry.rank) === search
             );
           });
@@ -2400,8 +2746,8 @@ export function handleRankings(
         res.json({
           discipline,
           mode: 'live',
-          weekLabel: `Live Calculated · ${liveWeek.window.weekDisplay}`,
-          asOfDate: liveWeek.window.todayIso,
+          weekLabel: `Live Calculated · ${liveWeek.liveWindow.weekDisplay}`,
+          asOfDate: liveWeek.liveWindow.todayIso,
           fetchedAt: liveWeek.fetchedAt,
           cached: !forceRefresh,
           page: safePage,
@@ -2414,15 +2760,17 @@ export function handleRankings(
           availableCountries,
           topEntries: top50,
           liveMeta: {
-            weekStart: liveWeek.window.weekStart,
-            weekEnd: liveWeek.window.weekEnd,
-            weekDisplay: liveWeek.window.weekDisplay,
-            activeTournamentsCount: liveWeek.tournaments.length,
+            weekStart: liveWeek.liveWindow.weekStart,
+            weekEnd: liveWeek.liveWindow.weekEnd,
+            weekDisplay: liveWeek.liveWindow.weekDisplay,
+            activeTournamentsCount: liveWeek.tournaments.filter(
+              (t) => t.status === 'In Progress' || t.status === 'Finals Day',
+            ).length,
             activePlayersCount,
             totalMatchesProcessed: liveWeek.totalMatchesProcessed,
             specVersion: BWF_V6_SPEC_VERSION,
             specUrl: BWF_V6_SPEC_URL,
-            bwfCalendarUrl: liveWeek.window.bwfCalendarUrl,
+            bwfCalendarUrl: liveWeek.liveWindow.bwfCalendarUrl,
           },
           sources: [
             {
@@ -2430,8 +2778,8 @@ export function handleRankings(
               uri: BWF_V6_SPEC_URL,
             },
             {
-              title: `BWF ${liveWeek.window.year} Tournament Calendar`,
-              uri: liveWeek.window.bwfCalendarUrl,
+              title: `BWF ${liveWeek.liveWindow.year} Tournament Calendar`,
+              uri: liveWeek.liveWindow.bwfCalendarUrl,
             },
             ...(extranetEntries.length > 0
               ? [
@@ -2529,13 +2877,15 @@ export function handleRankings(
       }
 
       // WORLD RANKINGS MODE (Official BWF Extranet Top 500+ merged with BadmintonPeople Top 100 + Badonavi when reachable)
-      const [extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0Result] = await Promise.all([
-        loadExtranetRankings(discipline, forceRefresh),
-        loadBadmintonPeopleRankings(forceRefresh),
-        loadWikiWorldMeta(false),
-        loadRaceSnapshot(false),
-        fetchBadonaviBucket(discipline, 0, forceRefresh).catch(() => null),
-      ]);
+      const [extranetRankings, bpSnapshot, wikiMap, raceMap, bucket0Result, liveWeek] =
+        await Promise.all([
+          loadExtranetRankings(discipline, forceRefresh),
+          loadBadmintonPeopleRankings(forceRefresh),
+          loadWikiWorldMeta(false),
+          loadRaceSnapshot(false),
+          fetchBadonaviBucket(discipline, 0, forceRefresh).catch(() => null),
+          loadLiveWeekDataset(forceRefresh).catch(() => null),
+        ]);
 
       const extranetEntries = extranetRankings?.entries ?? [];
       const bpEntries = bpSnapshot?.byDiscipline[discipline] ?? [];
@@ -2545,7 +2895,7 @@ export function handleRankings(
       const hasBadonavi = Boolean(
         Date.now() >= badonaviCooldownUntil && bucket0Result && bucket0Result.entries.length > 0,
       );
-      const primaryTopList =
+      const rawPrimaryTopList =
         extranetEntries.length > 0 || bpEntries.length > 0
           ? mergeExtranetAndPrimaryEntries(
               discipline,
@@ -2557,6 +2907,24 @@ export function handleRankings(
           : hasBadonavi && bucket0Result
             ? enrichEntriesWithMetadata(bucket0Result.entries, wikiEntries, raceEntries)
             : enrichEntriesWithMetadata(wikiEntries, wikiEntries, raceEntries);
+
+      // Fold any completed tournaments into the Official World Ranking baseline so completed
+      // tournaments are reflected in Official rankings rather than Live.
+      const extranetCompleteWorld = Boolean(
+        extranetRankings &&
+          extranetEntries.length >= 500 &&
+          extranetEntries.length >= Math.min(extranetRankings.totalCount, 3000) - 25,
+      );
+      const primaryTopList = liveWeek
+        ? (
+            await applyCompletedTournamentsToOfficialPool({
+              pool: rawPrimaryTopList,
+              discKey: discipline as LiveDisciplineCode,
+              liveWeek,
+              loadedCompleteCatalog: extranetCompleteWorld,
+            })
+          ).adjustedPool
+        : rawPrimaryTopList;
 
       const bucket0: BadonaviBucket =
         hasBadonavi && bucket0Result
@@ -2845,10 +3213,31 @@ export function handlePlayerProfile(
       const breakdownName = matchedEntry?.name ?? name;
       const breakdownCountryCode = matchedEntry?.countryCode ?? countryCode;
 
-      const matchedProgress = matchPlayerRecord(breakdownName, discProgress, breakdownCountryCode);
+      const discCompletedProgress = liveWeek.completedProgressByDiscipline[discKey] ?? [];
+      const discCompletedExpiring = liveWeek.completedExpiringByDiscipline[discKey] ?? [];
+
+      const matchedProgressAll = matchAllPlayerRecords(
+        breakdownName,
+        discProgress,
+        breakdownCountryCode,
+      );
+      const matchedProgress =
+        matchedProgressAll.find((r) => r.isStillInTournament) ??
+        matchedProgressAll.find((r) => r.earnedPoints > 0) ??
+        matchedProgressAll[0];
+      const matchedCompletedProgress = matchAllPlayerRecords(
+        breakdownName,
+        discCompletedProgress,
+        breakdownCountryCode,
+      );
       const matchedExpiringAll = matchAllPlayerRecords(
         breakdownName,
         discExpiring,
+        breakdownCountryCode,
+      );
+      const matchedCompletedExpiringAll = matchAllPlayerRecords(
+        breakdownName,
+        discCompletedExpiring,
         breakdownCountryCode,
       );
       const matchedExpiring = matchedExpiringAll[0];
@@ -2870,7 +3259,7 @@ export function handlePlayerProfile(
             points: r.earnedPoints,
             url: r.resultUrl,
           })),
-        ...matchedExpiringAll
+        ...[...matchedCompletedExpiringAll, ...matchedExpiringAll]
           .filter((r) => r.expiringPoints > 0)
           .map((r) => {
             const gCode = classifyBwfGrade(r.tournamentName);
@@ -2902,7 +3291,7 @@ export function handlePlayerProfile(
                 extraPriorTournaments,
                 includeBreakdown: true,
               },
-              liveWeek.window.weekStart,
+              liveWeek.completedWeekStart,
             ).catch(() => null)
           : Promise.resolve(null);
 
@@ -3018,36 +3407,75 @@ export function handlePlayerProfile(
             ? `Active BWF World Tour partnership in ${DISCIPLINE_NAMES[discipline]}.`
             : `Active BWF World Tour competitor in ${DISCIPLINE_NAMES[discipline]}.`;
 
-      const floorData = await floorPromise;
+      const rawFloorData = await floorPromise;
       let liveBreakdown: LivePointsBreakdown | null = null;
       if (officialPtsForBreakdown > 0) {
+        // Fold completed tournaments into Official baseline first
+        let effectiveOfficialPoints = officialPtsForBreakdown;
+        let effectiveFloorData = rawFloorData;
+        let effectiveTournamentsCount = matchedEntry?.tournamentsCount;
+
+        if (matchedCompletedProgress.length > 0 || matchedCompletedExpiringAll.length > 0) {
+          const compProj = computeLiveProjectionForEntry(
+            {
+              id: matchedEntry?.id ?? slugifyEntryId(discipline, name),
+              rank: matchedEntry?.rank ?? 0,
+              name: breakdownName,
+              countryCode: matchedEntry?.countryCode ?? countryCode,
+              points: officialPtsForBreakdown,
+              tournamentsCount: effectiveTournamentsCount,
+              exactTenthBest: rawFloorData ? rawFloorData.tenthBestFloor : null,
+              exactEleventhBest: rawFloorData ? rawFloorData.eleventhBestFloor : null,
+              floorData: rawFloorData,
+              weekStart: liveWeek.completedWeekStart,
+            },
+            discCompletedProgress,
+            discCompletedExpiring,
+          );
+          effectiveOfficialPoints = compProj.projectedPoints;
+          if (rawFloorData) {
+            effectiveFloorData = applyCompletedToFloorData(
+              rawFloorData,
+              compProj,
+              matchedCompletedProgress,
+              matchedCompletedExpiringAll,
+              liveWeek.window.weekEnd,
+            );
+          }
+          if (effectiveTournamentsCount !== undefined) {
+            const added = matchedCompletedProgress.filter((p) => p.earnedPoints > 0).length;
+            const removed = compProj.expiringPoints > 0 ? 1 : 0;
+            effectiveTournamentsCount = Math.max(0, effectiveTournamentsCount + added - removed);
+          }
+        }
+
         const proj = computeLiveProjectionForEntry(
           {
             id: matchedEntry?.id ?? slugifyEntryId(discipline, name),
             rank: matchedEntry?.rank ?? 0,
             name: breakdownName,
             countryCode: matchedEntry?.countryCode ?? countryCode,
-            points: officialPtsForBreakdown,
-            tournamentsCount: matchedEntry?.tournamentsCount,
-            exactTenthBest: floorData ? floorData.tenthBestFloor : null,
-            exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
-            floorData,
-            weekStart: liveWeek.window.weekStart,
+            points: effectiveOfficialPoints,
+            tournamentsCount: effectiveTournamentsCount,
+            exactTenthBest: effectiveFloorData ? effectiveFloorData.tenthBestFloor : null,
+            exactEleventhBest: effectiveFloorData ? effectiveFloorData.eleventhBestFloor : null,
+            floorData: effectiveFloorData,
+            weekStart: liveWeek.liveWindow.weekStart,
           },
           discProgress,
           discExpiring,
         );
 
         liveBreakdown = buildPlayerLivePointsBreakdown({
-          officialPoints: officialPtsForBreakdown,
-          tournamentsCount: matchedEntry?.tournamentsCount,
-          floorData,
+          officialPoints: effectiveOfficialPoints,
+          tournamentsCount: effectiveTournamentsCount,
+          floorData: effectiveFloorData,
           projection: proj,
           matchedProgress,
           matchedExpiring,
-          weekDisplay: liveWeek.window.weekDisplay,
-          weekStart: liveWeek.window.weekStart,
-          weekEnd: liveWeek.window.weekEnd,
+          weekDisplay: liveWeek.liveWindow.weekDisplay,
+          weekStart: liveWeek.liveWindow.weekStart,
+          weekEnd: liveWeek.liveWindow.weekEnd,
         });
 
         if (matchedEntry?.profileSlug) {

@@ -515,6 +515,44 @@ export function PlayerDossierDrawer({
                         </div>
                       </div>
 
+                      {bd.nextPoints !== null &&
+                        bd.nextPoints !== undefined &&
+                        bd.maxPoints !== null &&
+                        bd.maxPoints !== undefined && (
+                          <div className="grid grid-cols-2 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+                            <div className="px-4 sm:px-6 py-2">
+                              <p className="text-compact text-[var(--text-muted)]">
+                                {bd.nextRoundLabel
+                                  ? t('dossier.nextWin', {
+                                      round: translateRoundLabel(bd.nextRoundLabel),
+                                    })
+                                  : t('dossier.nextWinGeneric')}
+                              </p>
+                              <p className="text-body font-semibold tabular-nums text-[var(--text-primary)]">
+                                {formatPoints(bd.nextPoints)}
+                                {bd.nextPoints > bd.livePoints && (
+                                  <span className="ml-1.5 text-compact font-medium text-[var(--status-up)]">
+                                    +{formatPoints(bd.nextPoints - bd.livePoints)}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="px-4 sm:px-6 py-2">
+                              <p className="text-compact text-[var(--text-muted)]">
+                                {t('dossier.maxTitle')}
+                              </p>
+                              <p className="text-body font-semibold tabular-nums text-[var(--accent-court-ink)]">
+                                {formatPoints(bd.maxPoints)}
+                                {bd.maxPoints > bd.livePoints && (
+                                  <span className="ml-1.5 text-compact font-medium text-[var(--status-up)]">
+                                    +{formatPoints(bd.maxPoints - bd.livePoints)}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
                       {/* Active Counted Tournaments */}
                       <div className="divide-y divide-[var(--border-subtle)]">
                         {countedItems.map((item, idx) => {

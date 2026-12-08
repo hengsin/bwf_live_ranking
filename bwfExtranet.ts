@@ -27,6 +27,7 @@ export interface ExtranetMatchRecord {
   loserCountry: string;
   score: string;
   isWalkover: boolean;
+  isScheduled?: boolean;
 }
 
 export interface ExtranetTournamentPayload {
@@ -41,6 +42,7 @@ export interface ExtranetTournamentPayload {
   startDate: string;
   endDate: string;
   bwfResultsUrl: string;
+  day1SchedulePublished?: boolean;
   matchesByDiscipline: Record<ExtranetDisciplineCode, ExtranetMatchRecord[]>;
 }
 
@@ -242,6 +244,9 @@ export function getExtranetTournamentWeekWindow(
   year: number;
   weekStart: string;
   weekEnd: string;
+  calendarYear: number;
+  calendarWeekStart: string;
+  calendarWeekEnd: string;
   todayIso: string;
 } {
   const utcMidday = new Date(
@@ -250,6 +255,8 @@ export function getExtranetTournamentWeekWindow(
   const day = utcMidday.getUTCDay(); // 0=Sun, 1=Mon, 2=Tue, ..., 6=Sat
   const calendarMonday = new Date(utcMidday);
   calendarMonday.setUTCDate(utcMidday.getUTCDate() - ((day + 6) % 7));
+  const calendarSunday = new Date(calendarMonday);
+  calendarSunday.setUTCDate(calendarMonday.getUTCDate() + 6);
 
   const resolvedAsOf = officialAsOfDate ?? latestExtranetOfficialAsOfDate;
   let monday = new Date(calendarMonday);
@@ -279,6 +286,9 @@ export function getExtranetTournamentWeekWindow(
     year: monday.getUTCFullYear(),
     weekStart: monday.toISOString().slice(0, 10),
     weekEnd: sunday.toISOString().slice(0, 10),
+    calendarYear: calendarMonday.getUTCFullYear(),
+    calendarWeekStart: calendarMonday.toISOString().slice(0, 10),
+    calendarWeekEnd: calendarSunday.toISOString().slice(0, 10),
     todayIso: utcMidday.toISOString().slice(0, 10),
   };
 }
@@ -313,12 +323,13 @@ function isQualificationRound(roundRaw: string, drawName: string): boolean {
   return false;
 }
 
-function parseExplicitExtranetRoundTier(roundRaw: string): number | null {
+function parseExplicitExtranetRoundTier(roundRaw: string, drawName = ''): number | null {
   const lower = roundRaw.toLowerCase().trim();
-  if (!lower) return null;
+  const combined = `${lower} ${drawName.toLowerCase()}`;
   if (/(^|\b)final(s)?(\b|$)/.test(lower) && !/semi|quarter|1\/2|1\/4/.test(lower)) return 0;
   if (/semi|\bsf\b|1\/2/.test(lower)) return 1;
   if (/quarter|\bqf\b|1\/4/.test(lower)) return 2;
+  if (/\bgroup\b|\bround\s*robin\b|\bpool\b/.test(combined)) return 2;
   if (/\bround\s*(?:of\s*)?16\b|\br16\b|\blast\s*16\b|\b1\/8\b/.test(lower)) return 3;
   if (/\bround\s*(?:of\s*)?32\b|\br32\b|\blast\s*32\b|\b1\/16\b/.test(lower)) return 4;
   if (/\bround\s*(?:of\s*)?64\b|\br64\b|\blast\s*64\b|\b1\/32\b/.test(lower)) return 5;
@@ -426,6 +437,14 @@ function normalizePrizeMoney(raw: string | null | undefined): string | null {
   return cleaned;
 }
 
+function isPlaceholderExtranetName(name: string): boolean {
+  const cleaned = name.trim().toLowerCase();
+  if (cleaned.length < 2) return true;
+  return /^(bye|tbd|tba|n\/a|unknown|qualifier|qual\.?|q\d+|a[12]|b[12]|winner\b|loser\b|walkover|w\.?o\.?|\?+)$/i.test(
+    cleaned,
+  );
+}
+
 function parseExtranetDisciplineMatches(
   rawMatches: Array<{ match: RawExtranetDayMatch; dateIso: string }>,
 ): Record<ExtranetDisciplineCode, ExtranetMatchRecord[]> {
@@ -437,8 +456,8 @@ function parseExtranetDisciplineMatches(
       roundRaw: string;
       drawName: string;
       isQual: boolean;
+      isScheduled: boolean;
       explicitTier: number | null;
-      winnerSide: 1 | 2;
       winner: { names: string[]; country: string };
       loser: { names: string[]; country: string };
       score: string;
@@ -453,41 +472,73 @@ function parseExtranetDisciplineMatches(
     const disc = mapExtranetDiscipline(match);
     if (!disc) continue;
 
-    // Only count completed matches with a confirmed winner (1 = team1, 2 = team2)
     const winnerNum = Number(match.winner);
-    if (winnerNum !== 1 && winnerNum !== 2) continue;
-    const winnerSide: 1 | 2 = winnerNum === 1 ? 1 : 2;
+    const isCompleted = winnerNum === 1 || winnerNum === 2;
+
+    const rawRoundName = normalizeWhitespace(match.roundName || match.oopRound || 'Main Draw');
+    const drawName = normalizeWhitespace(match.drawName);
+    const groupDrawMatch = drawName.match(/\b(group\s+[a-z0-9]+|group\s+stage|round\s*robin)\b/i);
+    const roundRaw =
+      groupDrawMatch && !/\b(group|semi|final)\b/i.test(rawRoundName)
+        ? groupDrawMatch[1]
+        : rawRoundName;
+    const isQual = isQualificationRound(roundRaw, drawName);
+
+    // For unplayed/scheduled matches, only track main-draw matches so active players get Next/Max projections
+    if (!isCompleted && isQual) continue;
 
     const team1 = extractTeamInfo(match.team1);
     const team2 = extractTeamInfo(match.team2);
-    if (team1.names.length === 0 || team2.names.length === 0) continue;
+
+    if (isCompleted) {
+      if (team1.names.length === 0 || team2.names.length === 0) continue;
+    } else {
+      const team1Valid = team1.names.filter((n) => !isPlaceholderExtranetName(n));
+      const team2Valid = team2.names.filter((n) => !isPlaceholderExtranetName(n));
+      if (team1Valid.length === 0 && team2Valid.length === 0) continue;
+      team1.names = team1Valid;
+      team2.names = team2Valid;
+    }
 
     const dedupKey =
       match.id !== undefined && match.id !== null
-        ? String(match.id)
-        : `${disc}|${dateIso}|${team1.names.join('/')}|${team2.names.join('/')}|${match.roundName ?? ''}`;
+        ? `${isCompleted ? 'C' : 'S'}:${String(match.id)}`
+        : `${isCompleted ? 'C' : 'S'}|${disc}|${dateIso}|${team1.names.join('/')}|${team2.names.join('/')}|${match.roundName ?? ''}`;
     if (seenIds.has(dedupKey)) continue;
     seenIds.add(dedupKey);
 
-    const roundRaw = normalizeWhitespace(match.roundName || match.oopRound || 'Main Draw');
-    const drawName = normalizeWhitespace(match.drawName);
-    const isQual = isQualificationRound(roundRaw, drawName);
-    const explicitTier = isQual ? 7 : parseExplicitExtranetRoundTier(roundRaw);
-    const { score, isWalkover } = formatExtranetScore(match, winnerSide);
-
-    byDiscRaw[disc].push({
-      match,
-      dateIso: extractIsoDate(match.matchTime) || dateIso,
-      roundRaw,
-      drawName,
-      isQual,
-      explicitTier,
-      winnerSide,
-      winner: winnerSide === 1 ? team1 : team2,
-      loser: winnerSide === 1 ? team2 : team1,
-      score,
-      isWalkover,
-    });
+    const explicitTier = isQual ? 7 : parseExplicitExtranetRoundTier(roundRaw, drawName);
+    if (isCompleted) {
+      const winnerSide: 1 | 2 = winnerNum === 1 ? 1 : 2;
+      const { score, isWalkover } = formatExtranetScore(match, winnerSide);
+      byDiscRaw[disc].push({
+        match,
+        dateIso: extractIsoDate(match.matchTime) || dateIso,
+        roundRaw,
+        drawName,
+        isQual,
+        isScheduled: false,
+        explicitTier,
+        winner: winnerSide === 1 ? team1 : team2,
+        loser: winnerSide === 1 ? team2 : team1,
+        score,
+        isWalkover,
+      });
+    } else {
+      byDiscRaw[disc].push({
+        match,
+        dateIso: extractIsoDate(match.matchTime) || dateIso,
+        roundRaw,
+        drawName,
+        isQual: false,
+        isScheduled: true,
+        explicitTier,
+        winner: team1,
+        loser: team2,
+        score: '',
+        isWalkover: false,
+      });
+    }
   }
 
   const out: Record<ExtranetDisciplineCode, ExtranetMatchRecord[]> = {
@@ -530,6 +581,7 @@ function parseExtranetDisciplineMatches(
       loserCountry: item.loser.country,
       score: item.score,
       isWalkover: item.isWalkover,
+      ...(item.isScheduled ? { isScheduled: true } : {}),
     }));
   }
 
@@ -544,18 +596,28 @@ export async function fetchExtranetCurrentWeekDataset(
   signal?: AbortSignal,
 ): Promise<ExtranetSyncPayload | null> {
   const window = getExtranetTournamentWeekWindow();
-  const tomorrowIso = addDaysIso(window.todayIso, 1);
+  const rangeEnd = window.calendarWeekEnd > window.weekEnd ? window.calendarWeekEnd : window.weekEnd;
+  const yearsToFetch =
+    window.calendarYear !== window.year ? [window.year, window.calendarYear] : [window.year];
 
-  // 1. Fetch yearly calendar from BWF Extranet
-  const calRes = await bwfExtranetFetch(
-    `${BWF_EXTRANET_BASE}/api/vue-grouped-year-tournaments?year=${encodeURIComponent(String(window.year))}`,
-    { signal },
-  );
-  if (!calRes.ok) {
+  // 1. Fetch yearly calendar(s) from BWF Extranet
+  const calendarGroups: Array<{ tournaments?: RawExtranetCalendarItem[] | null }> = [];
+  let anyCalendarOk = false;
+  for (const yr of yearsToFetch) {
+    const calRes = await bwfExtranetFetch(
+      `${BWF_EXTRANET_BASE}/api/vue-grouped-year-tournaments?year=${encodeURIComponent(String(yr))}`,
+      { signal },
+    );
+    if (!calRes.ok) continue;
+    anyCalendarOk = true;
+    const calJson = (await calRes.json()) as RawExtranetGroupedYearResponse;
+    if (Array.isArray(calJson?.results)) {
+      calendarGroups.push(...calJson.results);
+    }
+  }
+  if (!anyCalendarOk) {
     return null;
   }
-  const calJson = (await calRes.json()) as RawExtranetGroupedYearResponse;
-  const groups = Array.isArray(calJson?.results) ? calJson.results : [];
 
   interface CalendarCandidate {
     id: string;
@@ -571,7 +633,7 @@ export async function fetchExtranetCurrentWeekDataset(
   const candidates: CalendarCandidate[] = [];
   const seenIds = new Set<string>();
 
-  for (const group of groups) {
+  for (const group of calendarGroups) {
     const items = Array.isArray(group?.tournaments) ? group.tournaments : [];
     for (const item of items) {
       const id = item?.id !== undefined && item?.id !== null ? String(item.id).trim() : '';
@@ -582,7 +644,7 @@ export async function fetchExtranetCurrentWeekDataset(
       const endDate = extractIsoDate(item?.end_date) || startDate;
       if (!startDate) continue;
 
-      if (!datesOverlap(startDate, endDate, window.weekStart, window.weekEnd)) continue;
+      if (!datesOverlap(startDate, endDate, window.weekStart, rangeEnd)) continue;
 
       const category = normalizeWhitespace(item?.category);
       if (isExcludedNonWorldRankingEvent(name, category)) continue;
@@ -604,15 +666,16 @@ export async function fetchExtranetCurrentWeekDataset(
   if (candidates.length === 0) {
     return {
       weekStart: window.weekStart,
-      weekEnd: window.weekEnd,
+      weekEnd: rangeEnd,
       todayIso: window.todayIso,
       fetchedAt: new Date().toISOString(),
       tournaments: [],
     };
   }
 
-  // 2. For each current-week tournament, fetch detail (for tournamentCode) and all played match days
+  // 2. For each current-week tournament, fetch detail (for tournamentCode) and played + upcoming scheduled match days
   const tournaments: ExtranetTournamentPayload[] = [];
+  const lookaheadIso = addDaysIso(window.todayIso, 3);
 
   for (let i = 0; i < candidates.length; i += 2) {
     const batch = candidates.slice(i, i + 2);
@@ -633,8 +696,15 @@ export async function fetchExtranetCurrentWeekDataset(
 
           const startDate = extractIsoDate(detail?.start_date) || cand.startDate;
           const endDate = extractIsoDate(detail?.end_date) || cand.endDate;
-          // Query from startDate through min(endDate, tomorrowIso) to cover Asia/Oceania ahead of UTC
-          const maxFetchDate = endDate < tomorrowIso ? endDate : tomorrowIso;
+          // Cover all completed days AND upcoming scheduled main-draw/group-stage days (startDate..startDate+2 or today+3)
+          const startLookahead = addDaysIso(startDate, 2);
+          const targetHorizon = lookaheadIso > startLookahead ? lookaheadIso : startLookahead;
+          const maxFetchDate =
+            endDate < window.todayIso
+              ? endDate
+              : endDate < targetHorizon
+                ? endDate
+                : targetHorizon;
           const daysToFetch = getIsoDateRange(startDate, maxFetchDate);
 
           const rawMatches: Array<{ match: RawExtranetDayMatch; dateIso: string }> = [];
@@ -673,12 +743,29 @@ export async function fetchExtranetCurrentWeekDataset(
           const host = cand.location || cand.country || 'International';
           const venue = normalizeWhitespace(detail?.venue_name);
           const prizeMoney = normalizePrizeMoney(detail?.prize_money);
+          const resultsDate =
+            window.todayIso < startDate
+              ? startDate
+              : window.todayIso <= endDate
+                ? window.todayIso
+                : endDate;
           const bwfResultsUrl = buildOfficialResultsUrl(
             detail?.tmtLink ?? cand.url,
             cand.id,
             slug,
-            window.todayIso <= endDate ? window.todayIso : endDate,
+            resultsDate,
           );
+
+          const day1SchedulePublished = rawMatches.some(({ match }) => {
+            if (match.isTeamMatch) return false;
+            const t1 = extractTeamInfo(match.team1).names.filter(
+              (n) => !isPlaceholderExtranetName(n),
+            );
+            const t2 = extractTeamInfo(match.team2).names.filter(
+              (n) => !isPlaceholderExtranetName(n),
+            );
+            return t1.length > 0 || t2.length > 0;
+          });
 
           return {
             tmtId: cand.id,
@@ -692,6 +779,7 @@ export async function fetchExtranetCurrentWeekDataset(
             startDate,
             endDate,
             bwfResultsUrl,
+            day1SchedulePublished,
             matchesByDiscipline: parseExtranetDisciplineMatches(rawMatches),
           };
         } catch {
@@ -707,7 +795,7 @@ export async function fetchExtranetCurrentWeekDataset(
 
   return {
     weekStart: window.weekStart,
-    weekEnd: window.weekEnd,
+    weekEnd: rangeEnd,
     todayIso: window.todayIso,
     fetchedAt: new Date().toISOString(),
     tournaments,

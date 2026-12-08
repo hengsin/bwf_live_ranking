@@ -153,8 +153,11 @@ export const BWF_V6_POINTS_TABLE: Record<BwfGradeCode, BwfPointsRow> = {
 
 export interface TournamentWeekWindow {
   todayIso: string;
-  weekStart: string; // Monday YYYY-MM-DD
-  weekEnd: string; // Sunday YYYY-MM-DD
+  weekStart: string; // Monday YYYY-MM-DD (pending official ranking week)
+  weekEnd: string; // Sunday YYYY-MM-DD (pending official ranking week)
+  calendarYear: number;
+  calendarWeekStart: string; // Monday YYYY-MM-DD (actual current calendar week)
+  calendarWeekEnd: string; // Sunday YYYY-MM-DD (actual current calendar week)
   year: number;
   weekDisplay: string;
   bwfCalendarUrl: string;
@@ -171,6 +174,7 @@ export interface ParsedMatch {
   loserCountry: string;
   score: string;
   isWalkover: boolean;
+  isScheduled?: boolean;
 }
 
 export interface PlayerTournamentProgress {
@@ -189,6 +193,10 @@ export interface PlayerTournamentProgress {
   earnedPoints: number;
   matchesWon: number;
   matchesLost: number;
+  isStillInTournament: boolean;
+  nextRoundLabel: string | null;
+  nextMatchPoints: number | null;
+  maxTournamentPoints: number | null;
   resultUrl: string;
   bwfResultsUrl: string;
 }
@@ -211,7 +219,7 @@ export interface CurrentWeekTournament {
   bwfResultsUrl: string;
   sourceUrl: string;
   matchCount: number;
-  status: 'Completed' | 'Finals Day' | 'In Progress';
+  status: 'Completed' | 'Finals Day' | 'In Progress' | 'Upcoming';
   activeDisciplines: DisciplineCode[];
 }
 
@@ -228,9 +236,14 @@ export interface ExpiringResult {
 
 export interface LiveWeekDataset {
   window: TournamentWeekWindow;
+  liveWindow: TournamentWeekWindow;
+  completedWeekStart: string;
   tournaments: CurrentWeekTournament[];
+  completedTournaments: CurrentWeekTournament[];
   progressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]>;
+  completedProgressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]>;
   expiringByDiscipline: Record<DisciplineCode, ExpiringResult[]>;
+  completedExpiringByDiscipline: Record<DisciplineCode, ExpiringResult[]>;
   prevYearActiveByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]>;
   totalMatchesProcessed: number;
   bwfDirectReachable: boolean;
@@ -324,6 +337,9 @@ export function getCurrentTournamentWeekWindow(
     todayIso,
     weekStart,
     weekEnd,
+    calendarYear: base.calendarYear,
+    calendarWeekStart: base.calendarWeekStart,
+    calendarWeekEnd: base.calendarWeekEnd,
     year,
     weekDisplay,
     bwfCalendarUrl,
@@ -1376,12 +1392,41 @@ async function fetchBadonaviTournamentMatches(
  * - Qualification match losses (roundTier 7) => finishIndex 6/7 (no main draw points beyond Q)
  * - Clause 4.2.1/4.2.3: Winning at least 1 match guarantees the next round's minimum points.
  */
+function isPlaceholderCompetitorName(name: string): boolean {
+  const cleaned = name.trim().toLowerCase();
+  if (cleaned.length < 2) return true;
+  return /^(bye|tbd|tba|n\/a|unknown|qualifier|qual\.?|q\d+|a[12]|b[12]|winner\b|loser\b|walkover|w\.?o\.?|\?+)$/i.test(
+    cleaned,
+  );
+}
+
+function roundTierToShortLabel(roundTier: number): string {
+  switch (roundTier) {
+    case 0:
+      return 'Final';
+    case 1:
+      return 'SF';
+    case 2:
+      return 'QF';
+    case 3:
+      return 'R16';
+    case 4:
+      return 'R32';
+    case 5:
+      return 'R64';
+    default:
+      return 'R128';
+  }
+}
+
 function evaluateDisciplineProgress(
   matches: ParsedMatch[],
   tournament: CurrentWeekTournament,
   discipline: DisciplineCode,
   eventResultUrl: string,
 ): PlayerTournamentProgress[] {
+  const isWorldTourFinals = tournament.gradeCode === 'G2L1';
+
   const byCompetitor = new Map<
     string,
     {
@@ -1395,12 +1440,21 @@ function evaluateDisciplineProgress(
       hasEliminatingLoss: boolean;
       bestWinTier: number;
       bestLossTier: number;
+      scheduledNextTier: number;
+      groupWins: number;
+      groupLosses: number;
+      hasScheduledGroup: boolean;
+      inKnockoutSF: boolean;
+      lostKnockoutSF: boolean;
     }
   >();
 
   const ensurePlayer = (names: string[], country: string) => {
-    const displayName = names.join(' / ');
+    const cleanNames = names.filter((n) => !isPlaceholderCompetitorName(n));
+    if (cleanNames.length === 0) return null;
+    const displayName = cleanNames.join(' / ');
     const key = normalizePlayerKey(displayName);
+    if (!key) return null;
     let rec = byCompetitor.get(key);
     if (!rec) {
       rec = {
@@ -1414,13 +1468,27 @@ function evaluateDisciplineProgress(
         hasEliminatingLoss: false,
         bestWinTier: 99,
         bestLossTier: 99,
+        scheduledNextTier: 99,
+        groupWins: 0,
+        groupLosses: 0,
+        hasScheduledGroup: false,
+        inKnockoutSF: false,
+        lostKnockoutSF: false,
       };
       byCompetitor.set(key, rec);
+    } else if (!rec.country && country) {
+      rec.country = country;
     }
     return rec;
   };
 
+  let minCompletedRoundTier = 99;
+  let anyDisciplineChampion = false;
+  let anyKnockoutStarted = false;
+
+  // Pass 1: Completed matches
   for (const m of matches) {
+    if (m.isScheduled) continue;
     // Ignore qualification matches unless no main-draw finish exists
     const isQual = m.roundTier >= 7;
 
@@ -1428,32 +1496,95 @@ function evaluateDisciplineProgress(
     const loser = ensurePlayer(m.loserNames, m.loserCountry);
 
     if (!isQual) {
-      winner.matchesWon += 1;
-      loser.matchesLost += 1;
-      loser.hasEliminatingLoss = true;
+      const isGroupMatch =
+        (isWorldTourFinals && m.roundTier >= 2) ||
+        /\bgroup\b|\bround\s*robin\b|\bpool\b/i.test(m.roundRaw);
 
-      // Winner's minimum guaranteed finish index = roundTier (Final win=0, SF win=1, QF win=2, R16 win=3, R32 win=4)
-      const winnerFinish = Math.max(0, m.roundTier);
-      if (winnerFinish < winner.bestFinishIndex) {
-        winner.bestFinishIndex = winnerFinish;
+      if (m.roundTier < minCompletedRoundTier) {
+        minCompletedRoundTier = m.roundTier;
       }
-      if (m.roundTier < winner.bestWinTier) {
-        winner.bestWinTier = m.roundTier;
+      if (m.roundTier <= 1) {
+        anyKnockoutStarted = true;
       }
       if (m.roundTier === 0) {
-        winner.wonFinal = true;
+        anyDisciplineChampion = true;
       }
 
-      // Loser's finish index = roundTier + 1 (Final loss=1, SF loss=2, QF loss=3, R16 loss=4, R32 loss=5)
-      const loserFinish = Math.min(7, m.roundTier + 1);
-      if (loserFinish < loser.bestFinishIndex) {
-        loser.bestFinishIndex = loserFinish;
+      if (winner) {
+        winner.matchesWon += 1;
+        if (isGroupMatch) {
+          winner.groupWins += 1;
+        }
+        if (m.roundTier <= 1) {
+          winner.inKnockoutSF = true;
+        }
+        // Winner's minimum guaranteed finish index = roundTier (Final win=0, SF win=1, QF win=2, R16 win=3, R32 win=4)
+        const winnerFinish = Math.max(0, m.roundTier);
+        if (winnerFinish < winner.bestFinishIndex) {
+          winner.bestFinishIndex = winnerFinish;
+        }
+        if (m.roundTier < winner.bestWinTier) {
+          winner.bestWinTier = m.roundTier;
+        }
+        if (m.roundTier === 0) {
+          winner.wonFinal = true;
+        }
       }
-      if (m.roundTier < loser.bestLossTier) {
-        loser.bestLossTier = m.roundTier;
+
+      if (loser) {
+        loser.matchesLost += 1;
+        if (isGroupMatch) {
+          loser.groupLosses += 1;
+        } else {
+          loser.hasEliminatingLoss = true;
+        }
+        if (m.roundTier === 1) {
+          loser.inKnockoutSF = true;
+          loser.lostKnockoutSF = true;
+        }
+        if (m.roundTier === 0) {
+          loser.inKnockoutSF = true;
+          loser.lostFinal = true;
+        }
+        // Loser's finish index = roundTier + 1 (Final loss=1, SF loss=2, QF loss=3, R16 loss=4, R32 loss=5)
+        const loserFinish = Math.min(7, m.roundTier + 1);
+        if (loserFinish < loser.bestFinishIndex) {
+          loser.bestFinishIndex = loserFinish;
+        }
+        if (m.roundTier < loser.bestLossTier) {
+          loser.bestLossTier = m.roundTier;
+        }
       }
-      if (m.roundTier === 0) {
-        loser.lostFinal = true;
+    }
+  }
+
+  const isTournamentOngoing = tournament.status !== 'Completed' && !anyDisciplineChampion;
+
+  // Pass 2: Scheduled / upcoming main-draw matches in an ongoing tournament
+  if (isTournamentOngoing) {
+    for (const m of matches) {
+      if (!m.isScheduled || m.roundTier >= 7) continue;
+      const isGroupMatch =
+        (isWorldTourFinals && m.roundTier >= 2) ||
+        /\bgroup\b|\bround\s*robin\b|\bpool\b/i.test(m.roundRaw);
+      const sideA = ensurePlayer(m.winnerNames, m.winnerCountry);
+      const sideB = ensurePlayer(m.loserNames, m.loserCountry);
+      if (m.roundTier <= 1 && (sideA || sideB)) {
+        anyKnockoutStarted = true;
+      }
+      if (sideA) {
+        if (m.roundTier < sideA.scheduledNextTier) {
+          sideA.scheduledNextTier = m.roundTier;
+        }
+        if (isGroupMatch) sideA.hasScheduledGroup = true;
+        if (m.roundTier <= 1) sideA.inKnockoutSF = true;
+      }
+      if (sideB) {
+        if (m.roundTier < sideB.scheduledNextTier) {
+          sideB.scheduledNextTier = m.roundTier;
+        }
+        if (isGroupMatch) sideB.hasScheduledGroup = true;
+        if (m.roundTier <= 1) sideB.inKnockoutSF = true;
       }
     }
   }
@@ -1470,48 +1601,222 @@ function evaluateDisciplineProgress(
 
   const out: PlayerTournamentProgress[] = [];
   for (const [key, rec] of byCompetitor.entries()) {
-    if (rec.bestFinishIndex > 7) continue;
+    const hasCompletedMainDraw = rec.bestFinishIndex <= 7;
+    const hasScheduledMainDraw = rec.scheduledNextTier <= 6;
+    if (!hasCompletedMainDraw && !hasScheduledMainDraw) continue;
 
-    // BWF Clause 4.2.1: If player had 0 wins and lost their opening match after a bye
-    // (i.e., lost in a round later than the first round of the draw), step back one round.
-    let adjustedFinish = rec.bestFinishIndex;
-    if (rec.matchesWon === 0 && rec.hasEliminatingLoss && adjustedFinish < firstRoundFinishIndex) {
-      adjustedFinish = Math.min(firstRoundFinishIndex, adjustedFinish + 1);
+    // Dedicated BWF World Tour Finals (G2L1) 8-player Group Stage + Knockout scoring:
+    // Winner=14,000 | Runner-up=12,000 | SF=10,000 | 3rd in Group=8,900 | 4th in Group=7,800
+    if (isWorldTourFinals) {
+      let earnedPoints = 0;
+      let finishIndex = 3;
+      let roundLabel = 'Scheduled · Group';
+      let status: PlayerTournamentProgress['status'] = 'In Contention';
+      let isStillInTournament = false;
+      let nextRoundLabel: string | null = null;
+      let nextMatchPoints: number | null = null;
+      let maxTournamentPoints: number | null = null;
+
+      if (rec.wonFinal) {
+        earnedPoints = 14000;
+        finishIndex = 0;
+        roundLabel = 'Champion';
+        status = 'Champion';
+      } else if (rec.lostFinal) {
+        earnedPoints = 12000;
+        finishIndex = 1;
+        roundLabel = 'Runner-up';
+        status = 'Finalist';
+      } else if (rec.bestWinTier === 1) {
+        earnedPoints = 12000;
+        finishIndex = 1;
+        isStillInTournament = isTournamentOngoing;
+        roundLabel = isStillInTournament ? 'Finalist (min. RU)' : 'Runner-up';
+        status = 'Finalist';
+        if (isStillInTournament) {
+          nextRoundLabel = 'Final';
+          nextMatchPoints = 14000;
+          maxTournamentPoints = 14000;
+        }
+      } else if (rec.lostKnockoutSF) {
+        earnedPoints = 10000;
+        finishIndex = 2;
+        roundLabel = 'SF (3–4)';
+        status = 'Eliminated';
+      } else if (rec.inKnockoutSF) {
+        earnedPoints = 10000;
+        finishIndex = 2;
+        isStillInTournament = isTournamentOngoing;
+        roundLabel = isStillInTournament ? 'Semifinalist' : 'SF (3–4)';
+        status = isStillInTournament ? 'In Contention' : 'Eliminated';
+        if (isStillInTournament) {
+          nextRoundLabel = 'SF';
+          nextMatchPoints = 12000;
+          maxTournamentPoints = 14000;
+        }
+      } else {
+        const groupPlayed = rec.groupWins + rec.groupLosses;
+        const eliminatedInGroup =
+          !isTournamentOngoing ||
+          anyKnockoutStarted ||
+          (groupPlayed >= 3 && !rec.hasScheduledGroup && rec.groupWins < 2);
+
+        if (groupPlayed === 0) {
+          if (!isTournamentOngoing || anyKnockoutStarted) continue;
+          earnedPoints = 0;
+          finishIndex = 4;
+          roundLabel = 'Scheduled · Group';
+          status = 'In Contention';
+          isStillInTournament = true;
+          nextRoundLabel = 'Group';
+          nextMatchPoints = 8900;
+          maxTournamentPoints = 14000;
+        } else if (eliminatedInGroup) {
+          earnedPoints = rec.groupWins >= 1 ? 8900 : 7800;
+          finishIndex = 3;
+          roundLabel = rec.groupWins >= 1 ? 'Group (3rd)' : 'Group (4th)';
+          status = 'Eliminated';
+        } else {
+          earnedPoints = rec.groupWins >= 2 ? 10000 : rec.groupWins === 1 ? 8900 : 7800;
+          finishIndex = rec.groupWins >= 2 ? 2 : 3;
+          roundLabel = rec.groupWins >= 2 ? 'Semifinalist' : 'Group Stage';
+          status = 'In Contention';
+          isStillInTournament = true;
+          nextRoundLabel = rec.groupWins >= 2 && !rec.hasScheduledGroup ? 'SF' : 'Group';
+          nextMatchPoints = rec.groupWins >= 2 ? 12000 : rec.groupWins === 1 ? 10000 : 8900;
+          maxTournamentPoints = 14000;
+        }
+      }
+
+      out.push({
+        competitorName: rec.name,
+        normalizedKey: key,
+        tokenKey: sortedTokensKey(rec.name),
+        countryName: rec.country,
+        discipline,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        gradeCode: tournament.gradeCode,
+        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        finishIndex,
+        roundLabel,
+        status,
+        earnedPoints,
+        matchesWon: rec.matchesWon,
+        matchesLost: rec.matchesLost,
+        isStillInTournament,
+        nextRoundLabel,
+        nextMatchPoints,
+        maxTournamentPoints,
+        resultUrl: eventResultUrl,
+        bwfResultsUrl: tournament.bwfResultsUrl,
+      });
+      continue;
     }
 
-    const earnedPoints = getPointsForFinish(tournament.gradeCode, adjustedFinish);
-    const isOngoing = !rec.wonFinal && !rec.hasEliminatingLoss;
-    const status: PlayerTournamentProgress['status'] = rec.wonFinal
-      ? 'Champion'
-      : rec.lostFinal || (adjustedFinish === 1 && isOngoing)
-        ? 'Finalist'
-        : isOngoing
-          ? 'In Contention'
-          : 'Eliminated';
+    // Standard knockout draw evaluation
+    const isEliminated =
+      rec.lostFinal ||
+      (rec.hasEliminatingLoss &&
+        !(rec.bestWinTier < rec.bestLossTier) &&
+        !(rec.scheduledNextTier < rec.bestLossTier));
 
-    out.push({
-      competitorName: rec.name,
-      normalizedKey: key,
-      tokenKey: sortedTokensKey(rec.name),
-      countryName: rec.country,
-      discipline,
-      tournamentId: tournament.id,
-      tournamentName: tournament.name,
-      gradeCode: tournament.gradeCode,
-      gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
-      finishIndex: adjustedFinish,
-      roundLabel: finishIndexToLabel(adjustedFinish, isOngoing),
-      status,
-      earnedPoints,
-      matchesWon: rec.matchesWon,
-      matchesLost: rec.matchesLost,
-      resultUrl: eventResultUrl,
-      bwfResultsUrl: tournament.bwfResultsUrl,
-    });
+    if (hasCompletedMainDraw) {
+      // BWF Clause 4.2.1: If player had 0 wins and lost their opening match after a bye
+      // (i.e., lost in a round later than the first round of the draw), step back one round.
+      let adjustedFinish = rec.bestFinishIndex;
+      if (rec.matchesWon === 0 && rec.hasEliminatingLoss && adjustedFinish < firstRoundFinishIndex) {
+        adjustedFinish = Math.min(firstRoundFinishIndex, adjustedFinish + 1);
+      }
+
+      const earnedPoints = getPointsForFinish(tournament.gradeCode, adjustedFinish);
+      const rawOngoing = isTournamentOngoing && !rec.wonFinal && !isEliminated;
+      const nextRoundTier =
+        rec.scheduledNextTier <= 6 && rec.scheduledNextTier < adjustedFinish
+          ? rec.scheduledNextTier
+          : Math.max(0, adjustedFinish - 1);
+      // Guard against stale unrecorded losses from rounds already 2+ stages behind completed matches
+      const isStaleRound = minCompletedRoundTier < 99 && nextRoundTier > minCompletedRoundTier + 1;
+      const isStillInTournament = rawOngoing && !isStaleRound;
+
+      const status: PlayerTournamentProgress['status'] = rec.wonFinal
+        ? 'Champion'
+        : rec.lostFinal || (adjustedFinish === 1 && isStillInTournament)
+          ? 'Finalist'
+          : isStillInTournament
+            ? 'In Contention'
+            : 'Eliminated';
+
+      const nextMatchPoints = isStillInTournament
+        ? getPointsForFinish(tournament.gradeCode, nextRoundTier)
+        : null;
+      const maxTournamentPoints = isStillInTournament
+        ? getPointsForFinish(tournament.gradeCode, 0)
+        : null;
+
+      out.push({
+        competitorName: rec.name,
+        normalizedKey: key,
+        tokenKey: sortedTokensKey(rec.name),
+        countryName: rec.country,
+        discipline,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        gradeCode: tournament.gradeCode,
+        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        finishIndex: adjustedFinish,
+        roundLabel: finishIndexToLabel(adjustedFinish, isStillInTournament),
+        status,
+        earnedPoints,
+        matchesWon: rec.matchesWon,
+        matchesLost: rec.matchesLost,
+        isStillInTournament,
+        nextRoundLabel: isStillInTournament ? roundTierToShortLabel(nextRoundTier) : null,
+        nextMatchPoints,
+        maxTournamentPoints,
+        resultUrl: eventResultUrl,
+        bwfResultsUrl: tournament.bwfResultsUrl,
+      });
+    } else if (isTournamentOngoing && !rec.wonFinal && !isEliminated) {
+      // Scheduled main-draw competitor who has not completed a match yet
+      const nextRoundTier = rec.scheduledNextTier;
+      const isStaleRound = minCompletedRoundTier < 99 && nextRoundTier > minCompletedRoundTier + 1;
+      if (isStaleRound) continue;
+
+      const nextLabel = roundTierToShortLabel(nextRoundTier);
+      out.push({
+        competitorName: rec.name,
+        normalizedKey: key,
+        tokenKey: sortedTokensKey(rec.name),
+        countryName: rec.country,
+        discipline,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        gradeCode: tournament.gradeCode,
+        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        finishIndex: Math.min(7, nextRoundTier + 1),
+        roundLabel: `Scheduled · ${nextLabel}`,
+        status: 'In Contention',
+        earnedPoints: 0,
+        matchesWon: 0,
+        matchesLost: 0,
+        isStillInTournament: true,
+        nextRoundLabel: nextLabel,
+        nextMatchPoints: getPointsForFinish(tournament.gradeCode, nextRoundTier),
+        maxTournamentPoints: getPointsForFinish(tournament.gradeCode, 0),
+        resultUrl: eventResultUrl,
+        bwfResultsUrl: tournament.bwfResultsUrl,
+      });
+    }
   }
 
-  // Sort by highest points earned first
-  out.sort((a, b) => b.earnedPoints - a.earnedPoints || a.finishIndex - b.finishIndex);
+  // Sort by highest points earned first, then active players ahead of eliminated ties
+  out.sort(
+    (a, b) =>
+      b.earnedPoints - a.earnedPoints ||
+      Number(b.isStillInTournament) - Number(a.isStillInTournament) ||
+      a.finishIndex - b.finishIndex,
+  );
   return out;
 }
 
@@ -1533,7 +1838,7 @@ function extractWikiCompetitors(cellValue: string): {
   isBoldWinner: boolean;
 } {
   const isBoldWinner = /'''/.test(cellValue);
-  const flagMatch = cellValue.match(/\{\{flagicon\|([A-Z]{3})/i);
+  const flagMatch = cellValue.match(/\{\{(?:flagicon|bd)\|([A-Z]{3})/i);
   const country = flagMatch ? flagMatch[1].toUpperCase() : '';
 
   const links = [...cellValue.matchAll(/\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g)]
@@ -1543,7 +1848,7 @@ function extractWikiCompetitors(cellValue: string): {
       // Prefer full Wikipedia title (avoid abbreviated "P B Shujiwo") unless title is generic
       return fullTitle.length >= display.length ? fullTitle : display;
     })
-    .filter((n) => n.length >= 2 && !n.includes(':'));
+    .filter((n) => n.length >= 2 && !n.includes(':') && !isPlaceholderCompetitorName(n));
 
   if (links.length > 0) {
     return { names: links.slice(0, 2), country, isBoldWinner };
@@ -1553,9 +1858,9 @@ function extractWikiCompetitors(cellValue: string): {
   const plainParts = cellValue
     .replace(/\{\{[^}]+\}\}/g, '')
     .replace(/''+/g, '')
-    .split(/<br\s*\/?>/i)
+    .split(/<br\s*\/?\s*>/i)
     .map((s) => s.replace(/<[^>]+>/g, '').trim())
-    .filter((s) => s.length >= 3 && !/^bye$/i.test(s) && !/^&nbsp;$/i.test(s));
+    .filter((s) => s.length >= 3 && !/^&nbsp;$/i.test(s) && !isPlaceholderCompetitorName(s));
 
   return { names: plainParts.slice(0, 2), country, isBoldWinner };
 }
@@ -1619,7 +1924,11 @@ function mapWikiBracketRoundTier(
   return isFinalsBracket ? 1 : 4;
 }
 
-function parseWikiBracketMatches(bracketText: string, matchDate: string): ParsedMatch[] {
+function parseWikiBracketMatches(
+  bracketText: string,
+  matchDate: string,
+  includeScheduled = false,
+): ParsedMatch[] {
   const matches: ParsedMatch[] = [];
   const isFinalsBracket = /4TeamBracket/i.test(bracketText);
 
@@ -1646,11 +1955,10 @@ function parseWikiBracketMatches(bracketText: string, matchDate: string): Parsed
     for (let slot = 1; slot <= 16; slot += 2) {
       const teamAVal = fields.get(`RD${r}-TEAM${slot}`) ?? '';
       const teamBVal = fields.get(`RD${r}-TEAM${slot + 1}`) ?? '';
-      if (!teamAVal || !teamBVal) continue;
+      if (!teamAVal && !teamBVal) continue;
 
       const compA = extractWikiCompetitors(teamAVal);
       const compB = extractWikiCompetitors(teamBVal);
-      if (compA.names.length === 0 || compB.names.length === 0) continue;
 
       // Check scores to confirm match has actually been played
       const scoresA: string[] = [];
@@ -1677,10 +1985,30 @@ function parseWikiBracketMatches(bracketText: string, matchDate: string): Parsed
         }
       }
 
-      // Skip unplayed future matches (neither bold winner nor scores present)
-      if (!compA.isBoldWinner && !compB.isBoldWinner && aGames === 0 && bGames === 0 && !isWalkover) {
+      const isCompleted =
+        compA.isBoldWinner || compB.isBoldWinner || aGames > 0 || bGames > 0 || isWalkover;
+
+      if (!isCompleted) {
+        if (!includeScheduled || roundTier >= 7) continue;
+        if (compA.names.length === 0 && compB.names.length === 0) continue;
+        const hasBye = /\bbye\b/i.test(teamAVal) || /\bbye\b/i.test(teamBVal);
+        const effectiveScheduledTier = hasBye ? Math.max(0, roundTier - 1) : roundTier;
+        matches.push({
+          roundRaw,
+          roundTier: effectiveScheduledTier,
+          matchDate,
+          winnerNames: compA.names,
+          loserNames: compB.names,
+          winnerCountry: compA.country,
+          loserCountry: compB.country,
+          score: '',
+          isWalkover: false,
+          isScheduled: true,
+        });
         continue;
       }
+
+      if (compA.names.length === 0 || compB.names.length === 0) continue;
 
       const aWon = compA.isBoldWinner || (!compB.isBoldWinner && aGames >= bGames);
       const scorePairs = scoresA.map((s, idx) => `${s}-${scoresB[idx] ?? ''}`);
@@ -1702,9 +2030,152 @@ function parseWikiBracketMatches(bracketText: string, matchDate: string): Parsed
   return matches;
 }
 
+function stripWikiCellAttr(cell: string): string {
+  // Strip leading table-cell attributes (e.g. `style="text-align:right" | ...`) without breaking `[[link|display]]`
+  let sq = 0;
+  let cu = 0;
+  for (let i = 0; i < cell.length; i++) {
+    const ch = cell[i];
+    const next = cell[i + 1];
+    if (ch === '[' && next === '[') {
+      sq += 1;
+      i += 1;
+    } else if (ch === ']' && next === ']') {
+      sq = Math.max(0, sq - 1);
+      i += 1;
+    } else if (ch === '{' && next === '{') {
+      cu += 1;
+      i += 1;
+    } else if (ch === '}' && next === '}') {
+      cu = Math.max(0, cu - 1);
+      i += 1;
+    } else if (ch === '|' && sq === 0 && cu === 0) {
+      return cell.slice(i + 1).trim();
+    }
+  }
+  return cell.trim();
+}
+
+function parseWikiGroupStageMatches(
+  sectionText: string,
+  matchDate: string,
+  includeScheduled = false,
+): ParsedMatch[] {
+  const matches: ParsedMatch[] = [];
+  const groupStarts = [...sectionText.matchAll(/(?:^|\n)===\s*(Group\s+[A-Z0-9]+)\s*===/gi)];
+  if (groupStarts.length === 0) return matches;
+
+  for (let g = 0; g < groupStarts.length; g++) {
+    const groupLabel = groupStarts[g][1].trim();
+    const start = groupStarts[g].index ?? 0;
+    const afterStart = sectionText.slice(start + groupStarts[g][0].length);
+    const nextHeadingIdx = afterStart.search(/\n=={1,3}\s*[^=\n]/);
+    const groupChunk = nextHeadingIdx === -1 ? afterStart : afterStart.slice(0, nextHeadingIdx);
+
+    const tables = [...groupChunk.matchAll(/\{\|[\s\S]*?\|\}/g)];
+    for (const tMatch of tables) {
+      const tableText = tMatch[0];
+      // Identify the match results/schedule table (contains Player 1 / Score / Player 2 headers)
+      if (!/Score/i.test(tableText) || !/Player\s*1|Team\s*1/i.test(tableText)) {
+        continue;
+      }
+
+      const rows = tableText.split(/\n\|-[^\n]*/);
+      for (const row of rows) {
+        if (!row.includes('[[') && !row.includes('flagicon')) continue;
+        const rawCells: string[] = [];
+        for (const line of row.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('!') || trimmed.startsWith('{|') || trimmed === '|}') {
+            continue;
+          }
+          if (trimmed.startsWith('|')) {
+            for (const part of trimmed.slice(1).split('||')) {
+              rawCells.push(part.trim());
+            }
+          } else if (rawCells.length > 0) {
+            rawCells[rawCells.length - 1] += ` ${trimmed}`;
+          }
+        }
+        if (rawCells.length < 3) continue;
+
+        // Rows with a date cell (e.g. `rowspan="2" | 9 Dec`) shift player1/score/player2 by 1
+        const hasDateCell =
+          /rowspan=/i.test(rawCells[0]) ||
+          /^\d{1,2}\s+[A-Za-z]{3,9}\b/.test(stripWikiCellAttr(rawCells[0]));
+        const offset = hasDateCell ? 1 : 0;
+        if (rawCells.length < offset + 3) continue;
+
+        const p1Raw = stripWikiCellAttr(rawCells[offset] ?? '');
+        const scoreRaw = stripWikiCellAttr(rawCells[offset + 1] ?? '');
+        const p2Raw = stripWikiCellAttr(rawCells[offset + 2] ?? '');
+
+        const comp1 = extractWikiCompetitors(p1Raw);
+        const comp2 = extractWikiCompetitors(p2Raw);
+        if (comp1.names.length === 0 || comp2.names.length === 0) continue;
+
+        const scoreClean = scoreRaw
+          .replace(/''+/g, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const isWalkover = /w\/o|walkover|ret/i.test(scoreClean);
+        const gameScoreMatch = scoreClean.match(/(\d+)\s*[–-]\s*(\d+)/);
+
+        const setScores = rawCells
+          .slice(offset + 3, offset + 6)
+          .map((c) => stripWikiCellAttr(c).replace(/''+/g, '').replace(/<[^>]+>/g, '').trim())
+          .filter((s) => /\d+\s*[–-]\s*\d+/.test(s));
+
+        const g1 = gameScoreMatch ? Number(gameScoreMatch[1]) : 0;
+        const g2 = gameScoreMatch ? Number(gameScoreMatch[2]) : 0;
+        const isCompleted =
+          comp1.isBoldWinner ||
+          comp2.isBoldWinner ||
+          (gameScoreMatch !== null && (g1 > 0 || g2 > 0)) ||
+          setScores.length > 0 ||
+          isWalkover;
+
+        if (!isCompleted) {
+          if (!includeScheduled) continue;
+          matches.push({
+            roundRaw: groupLabel,
+            roundTier: 2,
+            matchDate,
+            winnerNames: comp1.names,
+            loserNames: comp2.names,
+            winnerCountry: comp1.country,
+            loserCountry: comp2.country,
+            score: '',
+            isWalkover: false,
+            isScheduled: true,
+          });
+          continue;
+        }
+
+        const p1Won = comp1.isBoldWinner || (!comp2.isBoldWinner && g1 >= g2);
+        matches.push({
+          roundRaw: groupLabel,
+          roundTier: 2,
+          matchDate,
+          winnerNames: p1Won ? comp1.names : comp2.names,
+          loserNames: p1Won ? comp2.names : comp1.names,
+          winnerCountry: p1Won ? comp1.country : comp2.country,
+          loserCountry: p1Won ? comp2.country : comp1.country,
+          score: setScores.join(', ') || scoreClean || (isWalkover ? 'w/o' : ''),
+          isWalkover,
+        });
+      }
+    }
+  }
+
+  return matches;
+}
+
 async function fetchWikiDrawPageMatches(
   drawPageTitle: string,
   matchDate: string,
+  includeScheduled = false,
 ): Promise<Record<DisciplineCode, ParsedMatch[]>> {
   const out: Record<DisciplineCode, ParsedMatch[]> = {
     MS: [],
@@ -1726,19 +2197,23 @@ async function fetchWikiDrawPageMatches(
     if (!wt) return out;
 
     for (const { code, header } of WIKI_DRAW_HEADINGS) {
-      const idx = wt.indexOf(header);
-      if (idx === -1) continue;
-      const after = wt.slice(idx + header.length);
+      const escapedHeader = header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const h2Match = new RegExp(`(?:^|\\n)${escapedHeader}[ \\t]*(?:\\n|$)`).exec(wt);
+      if (!h2Match) continue;
+      const after = wt.slice(h2Match.index + h2Match[0].length);
       const nextH2 = after.search(/\n==[^=]/);
       const section = nextH2 === -1 ? after : after.slice(0, nextH2);
 
-      // Find all bracket templates in this discipline section
+      // Parse Group A / Group B round-robin tables (e.g. BWF World Tour Finals)
+      out[code].push(...parseWikiGroupStageMatches(section, matchDate, includeScheduled));
+
+      // Find all knockout bracket templates in this discipline section
       const bracketStarts = [...section.matchAll(/\{\{(?:4|8|16)TeamBracket[^}]*\n/gi)];
       for (let b = 0; b < bracketStarts.length; b++) {
         const start = bracketStarts[b].index ?? 0;
         const end = b + 1 < bracketStarts.length ? (bracketStarts[b + 1].index ?? section.length) : section.length;
         const chunk = section.slice(start, end);
-        out[code].push(...parseWikiBracketMatches(chunk, matchDate));
+        out[code].push(...parseWikiBracketMatches(chunk, matchDate, includeScheduled));
       }
     }
   } catch {
@@ -1996,6 +2471,20 @@ async function fetchBadmintonPeopleTournamentMatches(
           const homeLost = /tdh-lt-loser/i.test(homeMatch[1]);
           const awayLost = /tdh-lt-loser/i.test(awayMatch[1]);
           if (!homeLost && !awayLost && !/\d+-\d+/.test(scoreClean) && !isWalkover) {
+            if (roundTier < 7) {
+              out[disc].push({
+                roundRaw: effectiveRound,
+                roundTier,
+                matchDate,
+                winnerNames: home.names,
+                loserNames: away.names,
+                winnerCountry: home.country,
+                loserCountry: away.country,
+                score: '',
+                isWalkover: false,
+                isScheduled: true,
+              });
+            }
             continue;
           }
 
@@ -2065,6 +2554,9 @@ export interface LivePointsBreakdown {
   officialPoints: number;
   livePoints: number;
   projectedDelta: number;
+  nextPoints?: number | null;
+  maxPoints?: number | null;
+  nextRoundLabel?: string | null;
   tournamentsCount: number | null;
   countedSlots: number;
   tenthBestFloor: number | null;
@@ -2949,6 +3441,9 @@ export function buildPlayerLivePointsBreakdown(params: {
       officialPoints,
       livePoints: projection.projectedPoints,
       projectedDelta: projection.projectedDelta,
+      nextPoints: projection.nextPoints,
+      maxPoints: projection.maxPoints,
+      nextRoundLabel: projection.liveActivity?.nextRoundLabel ?? null,
       tournamentsCount: tournamentsCount ?? null,
       countedSlots: tournamentsCount !== undefined ? Math.min(10, tournamentsCount) : 10,
       tenthBestFloor: floorData?.tenthBestFloor ?? null,
@@ -3248,6 +3743,9 @@ export function buildPlayerLivePointsBreakdown(params: {
     officialPoints,
     livePoints: projection.projectedPoints,
     projectedDelta: projection.projectedDelta,
+    nextPoints: projection.nextPoints,
+    maxPoints: projection.maxPoints,
+    nextRoundLabel: projection.liveActivity?.nextRoundLabel ?? null,
     tournamentsCount: tournamentsCount ?? null,
     countedSlots,
     tenthBestFloor: floorData.tenthBestFloor,
@@ -3268,30 +3766,33 @@ function matchWikiMeta(
   tournamentName: string,
   wikiEvents: WikiSeasonEventMeta[],
 ): WikiSeasonEventMeta | undefined {
-  const lower = tournamentName.toLowerCase();
-  return wikiEvents.find((ev) => {
-    const evLower = ev.name.toLowerCase();
-    const keywords = evLower
-      .replace(/international|open|championships|badminton|challenge|series|future|202\d/g, '')
-      .trim()
-      .split(/\s+/)
-      .filter((w) => w.length >= 4);
-    if (keywords.length === 0) return false;
-    return keywords.some((kw) => lower.includes(kw));
-  });
+  return wikiEvents.find((ev) => sameTournamentName(tournamentName, ev.name));
 }
 
 function sameTournamentName(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  const na = norm(a);
+  const nb = norm(b);
+  const aIsWtf = /world\s+tour\s+finals/.test(na);
+  const bIsWtf = /world\s+tour\s+finals/.test(nb);
+  if (aIsWtf || bIsWtf) return aIsWtf && bIsWtf;
+
   const clean = (s: string) =>
     s
-      .toLowerCase()
-      .replace(/international|open|championships|badminton|challenge|series|future|india|202\d/g, '')
+      .replace(
+        /\b(international|open|masters|super|tour|world|finals|championships?|badminton|challenge|series|future|yonex|sunrise|hsbc|victor|daihatsu|perodua|petronas|toyota|lining|li-ning|bwf|cup|classic|grand|prix|202\d)\b/g,
+        ' ',
+      )
       .replace(/[^a-z0-9\s]/g, ' ')
       .trim()
       .split(/\s+/)
-      .filter((w) => w.length >= 4);
-  const ka = clean(a);
-  const kb = clean(b);
+      .filter((w) => w.length >= 2 && !/^\d+$/.test(w));
+  const ka = clean(na);
+  const kb = clean(nb);
   return ka.length > 0 && kb.length > 0 && ka.some((w) => kb.includes(w));
 }
 
@@ -3546,8 +4047,12 @@ export function ingestExtranetSyncPayload(raw: unknown): {
   }
 
   const currentWindow = getCurrentTournamentWeekWindow();
-  // Allow +/- 1 week tolerance around server UTC Monday for timezone edge cases
-  if (weekEnd < currentWindow.weekStart || weekStart > currentWindow.weekEnd) {
+  const maxAcceptedEnd =
+    currentWindow.calendarWeekEnd > currentWindow.weekEnd
+      ? currentWindow.calendarWeekEnd
+      : currentWindow.weekEnd;
+  // Allow pending prior week through current calendar week for Monday/Tuesday overlap
+  if (weekEnd < currentWindow.weekStart || weekStart > maxAcceptedEnd) {
     return {
       accepted: false,
       tournamentCount: 0,
@@ -3595,19 +4100,24 @@ export function ingestExtranetSyncPayload(raw: unknown): {
     for (const disc of VALID_DISCIPLINES) {
       const list = Array.isArray(rawByDisc[disc]) ? (rawByDisc[disc] as unknown[]) : [];
       const cleanList: ExtranetMatchRecord[] = [];
-      for (const mRaw of list.slice(0, 250)) {
+      for (const mRaw of list.slice(0, 400)) {
         if (!mRaw || typeof mRaw !== 'object') continue;
         const m = mRaw as Record<string, unknown>;
         const roundTier = Number(m.roundTier);
         if (!Number.isInteger(roundTier) || roundTier < 0 || roundTier > 7) continue;
 
+        const isScheduled = Boolean(m.isScheduled);
         const winnerNames = Array.isArray(m.winnerNames)
           ? m.winnerNames.map((n) => sanitizeString(n, 90)).filter((n) => n.length >= 2).slice(0, 2)
           : [];
         const loserNames = Array.isArray(m.loserNames)
           ? m.loserNames.map((n) => sanitizeString(n, 90)).filter((n) => n.length >= 2).slice(0, 2)
           : [];
-        if (winnerNames.length === 0 || loserNames.length === 0) continue;
+        if (isScheduled) {
+          if (winnerNames.length === 0 && loserNames.length === 0) continue;
+        } else if (winnerNames.length === 0 || loserNames.length === 0) {
+          continue;
+        }
 
         const matchDateRaw = sanitizeString(m.matchDate, 12);
         cleanList.push({
@@ -3620,11 +4130,18 @@ export function ingestExtranetSyncPayload(raw: unknown): {
           loserCountry: sanitizeString(m.loserCountry, 48),
           score: sanitizeString(m.score, 64),
           isWalkover: Boolean(m.isWalkover),
+          ...(isScheduled ? { isScheduled: true } : {}),
         });
       }
       matchesByDiscipline[disc] = cleanList;
-      totalMatches += cleanList.length;
+      totalMatches += cleanList.filter((m) => !m.isScheduled).length;
     }
+
+    const hasAnySyncedMatch = VALID_DISCIPLINES.some((d) => matchesByDiscipline[d].length > 0);
+    const day1SchedulePublished =
+      typeof t.day1SchedulePublished === 'boolean'
+        ? t.day1SchedulePublished || hasAnySyncedMatch
+        : hasAnySyncedMatch;
 
     validatedTournaments.push({
       tmtId,
@@ -3638,6 +4155,7 @@ export function ingestExtranetSyncPayload(raw: unknown): {
       startDate,
       endDate,
       bwfResultsUrl,
+      day1SchedulePublished,
       matchesByDiscipline,
     });
   }
@@ -3673,6 +4191,12 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
   liveWeekInFlight = (async () => {
     const window = getCurrentTournamentWeekWindow();
+    const rangeEnd =
+      window.calendarWeekEnd > window.weekEnd ? window.calendarWeekEnd : window.weekEnd;
+    const hasCalendarAhead = window.calendarWeekStart > window.weekStart;
+    const combinedDiscoveryWindow: TournamentWeekWindow = hasCalendarAhead
+      ? { ...window, weekEnd: rangeEnd }
+      : window;
 
     // If running directly in a Chromium/WebView runtime (Chrome Extension MV3 or Android Capacitor),
     // fetch official BWF Extranet data directly; otherwise use the browser-synced Extranet cache if fresh.
@@ -3682,7 +4206,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         extranetWeekCache &&
         extranetWeekCache.expiresAt > Date.now() &&
         extranetWeekCache.data.weekEnd >= window.weekStart &&
-        extranetWeekCache.data.weekStart <= window.weekEnd
+        extranetWeekCache.data.weekStart <= rangeEnd
       ) {
         return extranetWeekCache.data;
       }
@@ -3704,25 +4228,88 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         extranetWeekCache &&
         extranetWeekCache.expiresAt > Date.now() &&
         extranetWeekCache.data.weekEnd >= window.weekStart &&
-        extranetWeekCache.data.weekStart <= window.weekEnd
+        extranetWeekCache.data.weekStart <= rangeEnd
       ) {
         return extranetWeekCache.data;
       }
       return null;
     };
 
-    // Run BWF Extranet (when available), BWF corporate calendar check, Wikipedia season metadata,
-    // BadmintonPeople live tournaments, Badonavi discovery, and previous-year 52-week rolling window in parallel
-    const [extranetData, bwfDirect, wikiCurrent, bpCards, badonaviListings, prevYearWindow] =
-      await Promise.all([
-        resolveExtranetData(),
-        tryFetchBwfCorporateCalendar(window),
-        fetchWikiSeasonWeekMeta(window.year, window.weekStart, window.weekEnd),
-        discoverBadmintonPeopleCurrentWeekTournaments(window),
-        discoverBadonaviCurrentWeekTournaments(window),
-        fetchPrevYearRollingWindow(window),
-      ]);
-    const { expiringByDiscipline, prevYearActiveByDiscipline } = prevYearWindow;
+    const calendarWindow: TournamentWeekWindow = hasCalendarAhead
+      ? (() => {
+          const [cy, cm, cd] = window.calendarWeekStart.split('-').map(Number);
+          const cMon = new Date(Date.UTC(cy, cm - 1, cd, 12, 0, 0));
+          const cSun = new Date(cMon);
+          cSun.setUTCDate(cMon.getUTCDate() + 6);
+          const fmtShort = (d: Date) =>
+            d.toLocaleDateString('en-US', {
+              weekday: 'short',
+              day: 'numeric',
+              month: 'short',
+              timeZone: 'UTC',
+            });
+          const cDailyDates: string[] = [];
+          for (let i = 0; i < 7; i++) {
+            const dt = new Date(cMon);
+            dt.setUTCDate(cMon.getUTCDate() + i);
+            cDailyDates.push(formatUtcIsoDate(dt));
+          }
+          return {
+            ...window,
+            year: window.calendarYear,
+            weekStart: window.calendarWeekStart,
+            weekEnd: window.calendarWeekEnd,
+            weekDisplay: `${fmtShort(cMon)} – ${fmtShort(cSun)}, ${cSun.getUTCFullYear()}`,
+            bwfCalendarUrl: `https://corporate.bwfbadminton.com/events/calendar/${window.calendarYear}/remaining/0/-1/`,
+            dailyDates: cDailyDates,
+          };
+        })()
+      : window;
+
+    // Run BWF Extranet (when available), BWF corporate calendar check, Wikipedia season metadata
+    // (including current calendar week's ongoing events when prior week is still pending Tuesday publication),
+    // BadmintonPeople live tournaments, Badonavi discovery, and previous-year 52-week rolling window in parallel.
+    const [
+      extranetData,
+      bwfDirect,
+      wikiPending,
+      wikiCalendarCurrent,
+      bpCards,
+      badonaviListings,
+      prevYearWindow,
+      prevYearCalendarWindow,
+    ] = await Promise.all([
+      resolveExtranetData(),
+      tryFetchBwfCorporateCalendar(window),
+      fetchWikiSeasonWeekMeta(window.year, window.weekStart, window.weekEnd),
+      hasCalendarAhead
+        ? fetchWikiSeasonWeekMeta(
+            window.calendarYear,
+            window.calendarWeekStart,
+            window.calendarWeekEnd,
+          )
+        : Promise.resolve({ events: [] as WikiSeasonEventMeta[], rawWeekBlock: '' }),
+      discoverBadmintonPeopleCurrentWeekTournaments(combinedDiscoveryWindow),
+      discoverBadonaviCurrentWeekTournaments(combinedDiscoveryWindow),
+      fetchPrevYearRollingWindow(window),
+      hasCalendarAhead
+        ? fetchPrevYearRollingWindow(calendarWindow)
+        : Promise.resolve(null),
+    ]);
+
+    // Merge pending-week and current-calendar-week Wikipedia events (deduped by tournament name)
+    const wikiEventsMerged: WikiSeasonEventMeta[] = [...wikiPending.events];
+    for (const ev of wikiCalendarCurrent.events) {
+      if (!wikiEventsMerged.some((existing) => sameTournamentName(existing.name, ev.name))) {
+        wikiEventsMerged.push(ev);
+      }
+    }
+    const wikiCurrent = {
+      events: wikiEventsMerged,
+      rawWeekBlock: `${wikiPending.rawWeekBlock}\n${wikiCalendarCurrent.rawWeekBlock}`,
+    };
+
+    const { expiringByDiscipline: pendingExpiringByDisc, prevYearActiveByDiscipline } = prevYearWindow;
     const extranetTournaments = extranetData?.tournaments ?? [];
 
     const progressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
@@ -3732,7 +4319,16 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       WD: [],
       XD: [],
     };
-    const tournaments: CurrentWeekTournament[] = [];
+    const completedProgressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    };
+    const ongoingTournaments: CurrentWeekTournament[] = [];
+    const completedTournaments: CurrentWeekTournament[] = [];
+    let ongoingMatchesProcessed = 0;
     let totalMatchesProcessed = 0;
 
     // Unified live match sync: merge official BWF Extranet, BadmintonPeople, Wikipedia, and Badonavi
@@ -3821,25 +4417,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
             ));
         const gradeRow = BWF_V6_POINTS_TABLE[gradeCode];
         const slug = item.extranet?.slug || slugifyTournament(item.name);
-        const bwfResultsUrl =
-          item.extranet?.bwfResultsUrl ??
-          bwfDirect.tournaments.find((t) =>
-            t.name.toLowerCase().includes(slug.split('-')[0] ?? ''),
-          )?.resultsUrl ??
-          `https://bwfbadminton.com/tournament/${slug}/results/${
-            window.todayIso <= window.weekEnd ? window.todayIso : window.weekEnd
-          }`;
-
-        const sourceUrl = item.extranet
-          ? item.extranet.bwfResultsUrl
-          : item.bpCard
-            ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
-            : item.wikiEv?.drawPageTitle
-              ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
-              : item.badonavi
-                ? `https://en.badminton-navi.net${item.badonavi.detailPath}`
-                : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
-
         const startDate =
           item.extranet?.startDate ??
           item.bpCard?.startDate ??
@@ -3852,6 +4429,29 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           item.wikiEv?.endDate ??
           item.badonavi?.endDate ??
           window.weekEnd;
+        const resultsDateForUrl =
+          window.todayIso < startDate
+            ? startDate
+            : window.todayIso <= endDate
+              ? window.todayIso
+              : endDate;
+        const bwfResultsUrl =
+          item.extranet?.bwfResultsUrl ??
+          bwfDirect.tournaments.find((t) =>
+            t.name.toLowerCase().includes(slug.split('-')[0] ?? ''),
+          )?.resultsUrl ??
+          `https://bwfbadminton.com/tournament/${slug}/results/${resultsDateForUrl}`;
+
+        const sourceUrl = item.extranet
+          ? item.extranet.bwfResultsUrl
+          : item.bpCard
+            ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
+            : item.wikiEv?.drawPageTitle
+              ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
+              : item.badonavi
+                ? `https://en.badminton-navi.net${item.badonavi.detailPath}`
+                : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
+
         const displayName = /\b202\d\b/.test(item.name)
           ? item.name
           : `${item.name} ${window.year}`;
@@ -3898,16 +4498,35 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           (d) => (extranetMatchesByDisc?.[d]?.length ?? 0) > 0,
         ).length;
 
-        // If official BWF Extranet already has matches across all 5 disciplines, skip redundant secondary scrapes
+        // A tournament is only live once its Day-1 match schedule has been published (since draws
+        // can still change before the Day-1 order of play is released).
+        const extranetHasDay1Schedule = item.extranet
+          ? Boolean(item.extranet.day1SchedulePublished) || coveredByExtranet > 0
+          : null;
+
+        if (tournamentObj.status !== 'Completed' && extranetHasDay1Schedule === false) {
+          tournamentObj.status = 'Upcoming';
+          ongoingTournaments.push(tournamentObj);
+          continue;
+        }
+
+        // For completed tournaments, skip secondary scrapes when BWF Extranet already covers all 5 disciplines.
+        // For live tournaments (Day-1 schedule published), ALSO fetch Wikipedia draw pages so scheduled players
+        // whose Day-2+ match is not yet in Extranet's daily Order of Play still get accurate Next/Max projections.
+        const includeScheduledForTour = tournamentObj.status !== 'Completed';
         const [bpMatchesByDisc, wikiMatchesByDisc] =
-          coveredByExtranet >= 5
+          coveredByExtranet >= 5 && !includeScheduledForTour
             ? [null, null]
             : await Promise.all([
-                item.bpCard
-                  ? fetchBadmintonPeopleTournamentMatches(item.bpCard.slugPath, window.todayIso)
-                  : Promise.resolve(null),
+                coveredByExtranet >= 5 || !item.bpCard
+                  ? Promise.resolve(null)
+                  : fetchBadmintonPeopleTournamentMatches(item.bpCard.slugPath, window.todayIso),
                 item.wikiEv?.drawPageTitle
-                  ? fetchWikiDrawPageMatches(item.wikiEv.drawPageTitle, window.todayIso)
+                  ? fetchWikiDrawPageMatches(
+                      item.wikiEv.drawPageTitle,
+                      window.todayIso < startDate ? startDate : window.todayIso,
+                      includeScheduledForTour,
+                    )
                   : Promise.resolve(null),
               ]);
 
@@ -3923,7 +4542,36 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
             ? await fetchBadonaviTournamentMatches(item.badonavi, 8)
             : null;
 
+        // When BWF Extranet has not synced yet (server-side fallback), confirm the tournament has a
+        // published Day-1 schedule (actual completed/live matches, dated group schedule, or Day-1
+        // already underway in host timezone); otherwise mark Upcoming and do not project live/Next/Max.
+        if (tournamentObj.status !== 'Completed' && extranetHasDay1Schedule === null) {
+          const tomorrowDt = new Date(`${window.todayIso}T12:00:00Z`);
+          tomorrowDt.setUTCDate(tomorrowDt.getUTCDate() + 1);
+          const tomorrowIso = formatUtcIsoDate(tomorrowDt);
+
+          const hasNonWikiMatches = VALID_DISCIPLINES.some(
+            (d) =>
+              (bpMatchesByDisc?.[d]?.length ?? 0) > 0 ||
+              (badonaviData?.matchesByDisc[d]?.length ?? 0) > 0,
+          );
+          const hasWikiCompletedOrDatedSchedule = VALID_DISCIPLINES.some((d) =>
+            (wikiMatchesByDisc?.[d] ?? []).some(
+              (m) =>
+                !m.isScheduled ||
+                /\bgroup\b/i.test(m.roundRaw) ||
+                startDate <= tomorrowIso,
+            ),
+          );
+          if (!hasNonWikiMatches && !hasWikiCompletedOrDatedSchedule) {
+            tournamentObj.status = 'Upcoming';
+            ongoingTournaments.push(tournamentObj);
+            continue;
+          }
+        }
+
         let usedBadonaviAsPrimary = false;
+        const perDiscProgress: Array<{ disc: DisciplineCode; list: PlayerTournamentProgress[] }> = [];
 
         for (const disc of VALID_DISCIPLINES) {
           const candidates: Array<{
@@ -4000,17 +4648,60 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
             usedBadonaviAsPrimary = true;
           }
 
-          tournamentObj.matchCount += chosen.matches.length;
-          totalMatchesProcessed += chosen.matches.length;
+          // For ongoing tournaments, if Extranet only returned partial Day-1 matches (e.g. qualifying or partial R32),
+          // supplement with scheduled full-draw matches from Wikipedia for players not yet present in Extranet.
+          let finalMatches = chosen.matches;
+          if (includeScheduledForTour && chosen.source === 'extranet' && wikiList.length > 0) {
+            const seenKeys = new Set<string>();
+            const addSideKeys = (names: string[]) => {
+              if (names.length === 0) return;
+              const joined = names.join(' / ');
+              seenKeys.add(normalizePlayerKey(joined));
+              seenKeys.add(sortedTokensKey(joined));
+            };
+            for (const m of chosen.matches) {
+              if (m.roundTier <= 6) {
+                addSideKeys(m.winnerNames);
+                addSideKeys(m.loserNames);
+              }
+            }
+            const hasSide = (names: string[]) => {
+              if (names.length === 0) return true;
+              const joined = names.join(' / ');
+              return (
+                seenKeys.has(normalizePlayerKey(joined)) ||
+                seenKeys.has(sortedTokensKey(joined))
+              );
+            };
+            const supplemental: ParsedMatch[] = [];
+            for (const wm of wikiList) {
+              if (!wm.isScheduled) continue;
+              const wMissing = wm.winnerNames.length > 0 && !hasSide(wm.winnerNames);
+              const lMissing = wm.loserNames.length > 0 && !hasSide(wm.loserNames);
+              if (!wMissing && !lMissing) continue;
+              supplemental.push({
+                ...wm,
+                winnerNames: wMissing ? wm.winnerNames : [],
+                loserNames: lMissing ? wm.loserNames : [],
+              });
+            }
+            if (supplemental.length > 0) {
+              finalMatches = [...chosen.matches, ...supplemental];
+            }
+          }
+
+          const completedCount = finalMatches.filter((m) => !m.isScheduled).length;
+          tournamentObj.matchCount += completedCount;
+          totalMatchesProcessed += completedCount;
           tournamentObj.activeDisciplines.push(disc);
 
           const progressList = evaluateDisciplineProgress(
-            chosen.matches,
+            finalMatches,
             tournamentObj,
             disc,
             chosen.url,
           );
-          progressByDiscipline[disc].push(...progressList);
+          perDiscProgress.push({ disc, list: progressList });
         }
 
         if (
@@ -4023,36 +4714,101 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           tournamentObj.sourceUrl = `https://en.badminton-navi.net${item.badonavi.detailPath}`;
         }
 
-        const anyChampion = VALID_DISCIPLINES.some((d) =>
-          progressByDiscipline[d].some(
-            (p) => p.tournamentId === tournamentObj.id && p.status === 'Champion',
-          ),
-        );
-        if (anyChampion) {
+        const allDisciplinesCompleted =
+          tournamentObj.activeDisciplines.length > 0 &&
+          perDiscProgress.every(({ list }) => list.some((p) => p.status === 'Champion'));
+        if (allDisciplinesCompleted) {
           tournamentObj.status = 'Completed';
         }
 
-        tournaments.push(tournamentObj);
+        if (tournamentObj.status === 'Completed') {
+          completedTournaments.push(tournamentObj);
+          for (const { disc, list } of perDiscProgress) {
+            completedProgressByDiscipline[disc].push(...list);
+          }
+        } else {
+          ongoingTournaments.push(tournamentObj);
+          ongoingMatchesProcessed += tournamentObj.matchCount;
+          for (const { disc, list } of perDiscProgress) {
+            progressByDiscipline[disc].push(...list);
+          }
+        }
       }
     }
 
     // Sort tournaments by highest BWF grade (Winner points descending)
-    tournaments.sort((a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name));
+    ongoingTournaments.sort((a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name));
+    completedTournaments.sort(
+      (a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name),
+    );
+
+    // Partition 52-week expiring results between completed tournaments (folded into Official baseline)
+    // and ongoing tournaments (projected in Live mode).
+    const completedExpiringByDiscipline: Record<DisciplineCode, ExpiringResult[]> = {
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    };
+    const expiringByDiscipline: Record<DisciplineCode, ExpiringResult[]> = {
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    };
+
+    if (hasCalendarAhead) {
+      for (const disc of VALID_DISCIPLINES) {
+        completedExpiringByDiscipline[disc] = [...(pendingExpiringByDisc[disc] ?? [])];
+        expiringByDiscipline[disc] = [
+          ...(prevYearCalendarWindow?.expiringByDiscipline[disc] ?? []),
+        ];
+      }
+    } else if (ongoingTournaments.length === 0 && completedTournaments.length > 0) {
+      // End-of-week (e.g. Sunday night after all finals finished): fold entire week's expiry with completed tournaments
+      for (const disc of VALID_DISCIPLINES) {
+        completedExpiringByDiscipline[disc] = [...(pendingExpiringByDisc[disc] ?? [])];
+      }
+    } else {
+      for (const disc of VALID_DISCIPLINES) {
+        for (const exp of pendingExpiringByDisc[disc] ?? []) {
+          const matchesCompleted = completedTournaments.some((ct) =>
+            sameTournamentName(ct.name, exp.tournamentName),
+          );
+          if (matchesCompleted) {
+            completedExpiringByDiscipline[disc].push(exp);
+          } else {
+            expiringByDiscipline[disc].push(exp);
+          }
+        }
+      }
+    }
+
+    const displayTournaments = ongoingTournaments;
+    const liveWindow =
+      hasCalendarAhead && ongoingTournaments.length > 0 ? calendarWindow : window;
 
     const hasExtranetDirect = extranetTournaments.length > 0;
     const dataSourceNote = hasExtranetDirect
       ? `Synced directly from official BWF Extranet (extranet-lv.bwfbadminton.com) live tournament feeds, scored under ${BWF_V6_SPEC_VERSION}.`
       : bwfDirect.reachable
-        ? `Synced directly from corporate.bwfbadminton.com calendar (${window.year}) and live tournament result feeds.`
-        : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${window.year} BWF Season Calendar, scored under ${BWF_V6_SPEC_VERSION}.`;
+        ? `Synced directly from corporate.bwfbadminton.com calendar (${liveWindow.year}) and live tournament result feeds.`
+        : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${liveWindow.year} BWF Season Calendar, scored under ${BWF_V6_SPEC_VERSION}.`;
 
     const dataset: LiveWeekDataset = {
       window,
-      tournaments,
+      liveWindow,
+      completedWeekStart: window.weekStart,
+      tournaments: displayTournaments,
+      completedTournaments,
       progressByDiscipline,
+      completedProgressByDiscipline,
       expiringByDiscipline,
+      completedExpiringByDiscipline,
       prevYearActiveByDiscipline,
-      totalMatchesProcessed,
+      totalMatchesProcessed: ongoingMatchesProcessed,
       bwfDirectReachable: hasExtranetDirect || bwfDirect.reachable,
       dataSourceNote,
       fetchedAt: new Date().toISOString(),
@@ -4069,6 +4825,100 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
   });
 
   return liveWeekInFlight;
+}
+
+/**
+ * Updates a player's cached 52-week `PlayerFloorResult` after folding a pending completed
+ * tournament (and/or completed-week 52-week expiry) into their Official ranking baseline,
+ * so subsequent ongoing-tournament Live/Next/Max projections use the accurate updated Top-10 floor.
+ */
+export function applyCompletedToFloorData(
+  floorData: PlayerFloorResult | null,
+  completedProj: LiveProjectionResult,
+  matchedCompletedProgress: PlayerTournamentProgress[],
+  matchedCompletedExpiring: ExpiringResult[],
+  completedWeekEnd: string,
+): PlayerFloorResult | null {
+  if (!floorData) return null;
+  if (completedProj.earnedThisWeek === 0 && completedProj.expiringPoints === 0) {
+    return floorData;
+  }
+
+  let updatedPrior = [...floorData.priorTournaments];
+
+  // 1. Remove the expiring 52-week-ago tournament that dropped off with the completed week
+  if (completedProj.expiringPoints > 0) {
+    let removedIdx = -1;
+    for (const exp of matchedCompletedExpiring) {
+      removedIdx = updatedPrior.findIndex((t) => sameTournamentName(t.tournament, exp.tournamentName));
+      if (removedIdx >= 0) break;
+    }
+    if (removedIdx < 0) {
+      removedIdx = updatedPrior.findIndex(
+        (t) => t.isExpiring === true && t.points === completedProj.expiringPoints,
+      );
+    }
+    if (removedIdx < 0) {
+      removedIdx = updatedPrior.findIndex((t) => t.points === completedProj.expiringPoints);
+    }
+    if (removedIdx >= 0) {
+      updatedPrior.splice(removedIdx, 1);
+    }
+  }
+
+  // 2. Add each completed tournament result (if not already present in official priorTournaments)
+  for (const prog of matchedCompletedProgress) {
+    if (prog.earnedPoints <= 0) continue;
+    const alreadyInPrior = updatedPrior.some(
+      (t) =>
+        sameTournamentName(t.tournament, prog.tournamentName) &&
+        t.date !== null &&
+        t.date >= completedWeekEnd.slice(0, 4),
+    );
+    if (!alreadyInPrior) {
+      updatedPrior.push({
+        tournament: prog.tournamentName,
+        date: completedWeekEnd,
+        gradeCode: prog.gradeCode,
+        level: shortBwfLevelLabel(prog.gradeCode, prog.tournamentName),
+        round: prog.roundLabel,
+        points: prog.earnedPoints,
+        url: prog.resultUrl,
+      });
+    }
+  }
+
+  updatedPrior = updatedPrior
+    .map((t) => ({ ...t, isCounted: undefined }))
+    .sort((a, b) => b.points - a.points || (b.date ?? '').localeCompare(a.date ?? ''));
+
+  // Recompute Top-10 counted scores (respecting BWF Clause 5.2 max 1 team event)
+  const countedScores: number[] = [];
+  let teamUsed = false;
+  let eleventhBest = 0;
+  for (const t of updatedPrior) {
+    const isTeam = floorData.teamEventNames.some((tn) => sameTournamentName(tn, t.tournament));
+    if (isTeam && teamUsed) continue;
+    if (countedScores.length < 10) {
+      countedScores.push(t.points);
+      if (isTeam) teamUsed = true;
+      t.isCounted = true;
+    } else if (eleventhBest === 0) {
+      eleventhBest = t.points;
+      t.isCounted = false;
+    } else {
+      t.isCounted = false;
+    }
+  }
+
+  return {
+    ...floorData,
+    tenthBestFloor: countedScores.length >= 10 ? countedScores[9] : 0,
+    eleventhBestFloor: eleventhBest,
+    countedPriorScores: countedScores,
+    priorTournaments: updatedPrior,
+    solverPartition: null,
+  };
 }
 
 // ============================================================================
@@ -4093,6 +4943,8 @@ export interface LiveProjectionResult {
   officialPoints: number;
   projectedPoints: number;
   projectedDelta: number;
+  nextPoints: number | null;
+  maxPoints: number | null;
   earnedThisWeek: number;
   expiringPoints: number;
   replacedFloorPoints: number;
@@ -4106,6 +4958,10 @@ export interface LiveProjectionResult {
     earnedPoints: number;
     expiringPoints: number;
     netPointsDelta: number;
+    isStillInTournament: boolean;
+    nextRoundLabel: string | null;
+    nextMatchPoints: number | null;
+    maxTournamentPoints: number | null;
     resultUrl: string;
     bwfResultsUrl: string;
   } | null;
@@ -4253,15 +5109,47 @@ export function computeLiveProjectionForEntry(
   disciplineProgress: PlayerTournamentProgress[],
   disciplineExpiring: ExpiringResult[],
 ): LiveProjectionResult {
-  const matchedProgress = matchPlayerRecord(entry.name, disciplineProgress, entry.countryCode);
+  const allMatchedProgress = matchAllPlayerRecords(
+    entry.name,
+    disciplineProgress,
+    entry.countryCode,
+  );
+  const ongoingProgress =
+    allMatchedProgress
+      .filter(
+        (p) =>
+          p.isStillInTournament &&
+          p.nextMatchPoints !== null &&
+          p.maxTournamentPoints !== null,
+      )
+      .sort(
+        (a, b) =>
+          (b.maxTournamentPoints ?? 0) - (a.maxTournamentPoints ?? 0) ||
+          b.earnedPoints - a.earnedPoints,
+      )[0] ?? undefined;
+
+  const completedOtherProgress =
+    allMatchedProgress
+      .filter((p) => !p.isStillInTournament && p.tournamentId !== ongoingProgress?.tournamentId)
+      .sort((a, b) => b.earnedPoints - a.earnedPoints)[0] ?? undefined;
+
+  // Primary activity record: prefer ongoing tournament when active, else highest-earned completed record
+  const matchedProgress = ongoingProgress ?? completedOtherProgress ?? allMatchedProgress[0];
   const matchedExpiring = matchPlayerRecord(entry.name, disciplineExpiring, entry.countryCode);
   const floorExpiry = inspectFloorExpiringForWeek(
     entry.floorData,
     entry.weekStart,
-    matchedProgress,
+    completedOtherProgress ?? matchedProgress,
   );
 
-  const earnedThisWeek = matchedProgress?.earnedPoints ?? 0;
+  const isStillInTournament = Boolean(ongoingProgress);
+  const hasDualTournaments = Boolean(
+    ongoingProgress && completedOtherProgress && completedOtherProgress.earnedPoints > 0,
+  );
+  const earnedThisWeek = hasDualTournaments
+    ? Math.max(completedOtherProgress!.earnedPoints, ongoingProgress!.earnedPoints)
+    : (matchedProgress?.earnedPoints ?? 0);
+
   const floorExpiringItem = floorExpiry.expiringCounted;
   const hasAuthoritativeExtranetFloor =
     Boolean(entry.floorData) &&
@@ -4275,12 +5163,14 @@ export function computeLiveProjectionForEntry(
       ? 0
       : (matchedExpiring?.expiringPoints ?? 0);
 
-  if (earnedThisWeek === 0 && rawExpiringPoints === 0) {
+  if (earnedThisWeek === 0 && rawExpiringPoints === 0 && !isStillInTournament) {
     return {
       officialRank: entry.rank,
       officialPoints: entry.points,
       projectedPoints: entry.points,
       projectedDelta: 0,
+      nextPoints: null,
+      maxPoints: null,
       earnedThisWeek: 0,
       expiringPoints: 0,
       replacedFloorPoints: 0,
@@ -4319,41 +5209,161 @@ export function computeLiveProjectionForEntry(
       (!hasFullTenTournaments || rawExpiringPoints >= tenthBestFloor);
   const expiringPoints = expiringWasCounted ? rawExpiringPoints : 0;
 
-  let netDelta = 0;
-  let replacedFloorPoints = 0;
-
-  if (expiringPoints > 0 && earnedThisWeek > 0) {
-    // Counted defending points expire (Clause 2.2) and are replaced by max(earnedThisWeek, 11th-best)
-    const effectiveNew = Math.max(earnedThisWeek, eleventhBestFloor);
-    netDelta = effectiveNew - expiringPoints;
-    replacedFloorPoints = expiringPoints;
-  } else if (expiringPoints > 0 && earnedThisWeek === 0) {
-    // Counted defending points expire and player did not earn points this week; 11th-best moves into Top 10
-    netDelta = Math.min(0, eleventhBestFloor - expiringPoints);
-    replacedFloorPoints = expiringPoints;
-  } else if (earnedThisWeek > 0) {
-    if (!hasFullTenTournaments) {
-      // Clause 5.1: < 10 graded tournaments in last 52 weeks => full addition
-      netDelta = earnedThisWeek;
-      replacedFloorPoints = 0;
-    } else if (earnedThisWeek > tenthBestFloor) {
-      // Clause 5.2: Replaces 10th-best counted tournament
-      netDelta = earnedThisWeek - tenthBestFloor;
-      replacedFloorPoints = tenthBestFloor;
-    } else {
-      // Earned points did not beat current 10th-best counted score
-      netDelta = 0;
-      replacedFloorPoints = tenthBestFloor;
+  const projectSingleEvent = (
+    basePts: number,
+    baseFullTen: boolean,
+    baseTenth: number,
+    baseEleventh: number,
+    baseExpiring: number,
+    earned: number,
+  ): { projectedPoints: number; netDelta: number; replacedFloorPoints: number } => {
+    let delta = 0;
+    let replaced = 0;
+    if (baseExpiring > 0 && earned > 0) {
+      // Counted defending points expire (Clause 2.2) and are replaced by max(earned, 11th-best)
+      const effectiveNew = Math.max(earned, baseEleventh);
+      delta = effectiveNew - baseExpiring;
+      replaced = baseExpiring;
+    } else if (baseExpiring > 0 && earned === 0) {
+      // Counted defending points expire and player did not earn points this week; 11th-best moves into Top 10
+      delta = Math.min(0, baseEleventh - baseExpiring);
+      replaced = baseExpiring;
+    } else if (earned > 0) {
+      if (!baseFullTen) {
+        // Clause 5.1: < 10 graded tournaments in last 52 weeks => full addition
+        delta = earned;
+        replaced = 0;
+      } else if (earned > baseTenth) {
+        // Clause 5.2: Replaces 10th-best counted tournament
+        delta = earned - baseTenth;
+        replaced = baseTenth;
+      } else {
+        // Earned points did not beat current 10th-best counted score
+        delta = 0;
+        replaced = baseTenth;
+      }
     }
-  }
+    return {
+      projectedPoints: Math.max(0, basePts + delta),
+      netDelta: delta,
+      replacedFloorPoints: replaced,
+    };
+  };
 
-  const projectedPoints = Math.max(0, entry.points + netDelta);
+  let projectedPoints: number;
+  let netDelta: number;
+  let replacedFloorPoints: number;
+  let nextPoints: number | null = null;
+  let maxPoints: number | null = null;
+
+  if (hasDualTournaments && ongoingProgress && completedOtherProgress) {
+    // Player has BOTH a pending completed tournament from last week AND an ongoing tournament this week
+    // (e.g. Monday/Tuesday before Tuesday's official ranking absorbs last week's completed result).
+    const afterCompleted = projectSingleEvent(
+      entry.points,
+      hasFullTenTournaments,
+      tenthBestFloor,
+      eleventhBestFloor,
+      expiringPoints,
+      completedOtherProgress.earnedPoints,
+    );
+    const updatedCount =
+      entry.tournamentsCount !== undefined ? entry.tournamentsCount + 1 : undefined;
+    const nextFullTen =
+      updatedCount !== undefined ? updatedCount >= 10 : hasFullTenTournaments;
+    const countedScores = entry.floorData?.countedPriorScores ?? [];
+    const ninthBest = countedScores.length >= 9 ? countedScores[8] : tenthBestFloor;
+    const nextTenthFloor = !nextFullTen
+      ? 0
+      : afterCompleted.netDelta > 0
+        ? Math.min(completedOtherProgress.earnedPoints, ninthBest)
+        : tenthBestFloor;
+
+    const afterOngoing = projectSingleEvent(
+      afterCompleted.projectedPoints,
+      nextFullTen,
+      nextTenthFloor,
+      tenthBestFloor,
+      0,
+      ongoingProgress.earnedPoints,
+    );
+    projectedPoints = afterOngoing.projectedPoints;
+    netDelta = projectedPoints - entry.points;
+    replacedFloorPoints = afterOngoing.replacedFloorPoints || afterCompleted.replacedFloorPoints;
+
+    nextPoints =
+      ongoingProgress.nextMatchPoints !== null
+        ? projectSingleEvent(
+            afterCompleted.projectedPoints,
+            nextFullTen,
+            nextTenthFloor,
+            tenthBestFloor,
+            0,
+            ongoingProgress.nextMatchPoints,
+          ).projectedPoints
+        : null;
+    maxPoints =
+      ongoingProgress.maxTournamentPoints !== null
+        ? projectSingleEvent(
+            afterCompleted.projectedPoints,
+            nextFullTen,
+            nextTenthFloor,
+            tenthBestFloor,
+            0,
+            ongoingProgress.maxTournamentPoints,
+          ).projectedPoints
+        : null;
+  } else {
+    const currentProj = projectSingleEvent(
+      entry.points,
+      hasFullTenTournaments,
+      tenthBestFloor,
+      eleventhBestFloor,
+      expiringPoints,
+      matchedProgress?.earnedPoints ?? 0,
+    );
+    projectedPoints = currentProj.projectedPoints;
+    netDelta = currentProj.netDelta;
+    replacedFloorPoints = currentProj.replacedFloorPoints;
+
+    // Next = live ranking total if player wins their next match in the ongoing tournament
+    // Max  = live ranking total if player wins the ongoing tournament (Champion)
+    // Both are null (not applicable) if the player is not in an ongoing tournament, already lost, or already won.
+    nextPoints =
+      isStillInTournament &&
+      ongoingProgress?.nextMatchPoints !== null &&
+      ongoingProgress?.nextMatchPoints !== undefined
+        ? projectSingleEvent(
+            entry.points,
+            hasFullTenTournaments,
+            tenthBestFloor,
+            eleventhBestFloor,
+            expiringPoints,
+            ongoingProgress.nextMatchPoints,
+          ).projectedPoints
+        : null;
+    maxPoints =
+      isStillInTournament &&
+      ongoingProgress?.maxTournamentPoints !== null &&
+      ongoingProgress?.maxTournamentPoints !== undefined
+        ? projectSingleEvent(
+            entry.points,
+            hasFullTenTournaments,
+            tenthBestFloor,
+            eleventhBestFloor,
+            expiringPoints,
+            ongoingProgress.maxTournamentPoints,
+          ).projectedPoints
+        : null;
+  }
 
   return {
     officialRank: entry.rank,
     officialPoints: entry.points,
     projectedPoints,
     projectedDelta: netDelta,
+    nextPoints,
+    maxPoints,
     earnedThisWeek,
     expiringPoints,
     replacedFloorPoints,
@@ -4368,6 +5378,10 @@ export function computeLiveProjectionForEntry(
           earnedPoints: matchedProgress.earnedPoints,
           expiringPoints,
           netPointsDelta: netDelta,
+          isStillInTournament,
+          nextRoundLabel: matchedProgress.nextRoundLabel,
+          nextMatchPoints: matchedProgress.nextMatchPoints,
+          maxTournamentPoints: matchedProgress.maxTournamentPoints,
           resultUrl: matchedProgress.resultUrl,
           bwfResultsUrl: matchedProgress.bwfResultsUrl,
         }
@@ -4384,6 +5398,10 @@ export function computeLiveProjectionForEntry(
             earnedPoints: 0,
             expiringPoints,
             netPointsDelta: netDelta,
+            isStillInTournament: false,
+            nextRoundLabel: null,
+            nextMatchPoints: null,
+            maxTournamentPoints: null,
             resultUrl:
               floorExpiringItem?.url ??
               matchedExpiring?.resultUrl ??

@@ -49,8 +49,22 @@ export interface LiveActivityInfo {
   earnedPoints: number;
   expiringPoints: number;
   netPointsDelta: number;
+  isStillInTournament?: boolean;
+  nextRoundLabel?: string | null;
+  nextMatchPoints?: number | null;
+  maxTournamentPoints?: number | null;
   resultUrl: string;
   bwfResultsUrl: string;
+}
+
+export interface PreviousWeekResult {
+  tournamentName: string | null;
+  roundLabel: string | null;
+  earnedPoints: number;
+  expiringPoints: number;
+  rankChange: number;
+  pointsDelta: number;
+  resultUrl?: string;
 }
 
 export interface RankedEntry {
@@ -78,8 +92,11 @@ export interface RankedEntry {
   earnedThisWeek?: number;
   expiringPoints?: number;
   projectedDelta?: number;
+  nextPoints?: number | null;
+  maxPoints?: number | null;
   tournamentsCount?: number;
   liveActivity?: LiveActivityInfo | null;
+  previousWeekResult?: PreviousWeekResult | null;
 }
 
 export interface GroundingSource {
@@ -162,7 +179,7 @@ export interface CurrentWeekTournament {
   bwfResultsUrl: string;
   sourceUrl: string;
   matchCount: number;
-  status: 'Completed' | 'Finals Day' | 'In Progress';
+  status: 'Completed' | 'Finals Day' | 'In Progress' | 'Upcoming';
   activeDisciplines: DisciplineCode[];
 }
 
@@ -212,6 +229,9 @@ export interface LivePointsBreakdown {
   officialPoints: number;
   livePoints: number;
   projectedDelta: number;
+  nextPoints?: number | null;
+  maxPoints?: number | null;
+  nextRoundLabel?: string | null;
   tournamentsCount: number | null;
   countedSlots: number;
   tenthBestFloor: number | null;

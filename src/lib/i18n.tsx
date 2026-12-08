@@ -299,6 +299,8 @@ const EN_DICT = {
   'table.sort.rank': 'Sort: Rank',
   'table.sort.move': 'Sort: Move',
   'table.sort.points': 'Sort: Points',
+  'table.sort.next': 'Sort: Next',
+  'table.sort.max': 'Sort: Max',
   'table.sort.week': 'Sort: Week',
   'table.sort.delta': 'Sort: Delta',
   'table.sort.titles': 'Sort: Titles',
@@ -321,7 +323,16 @@ const EN_DICT = {
   'table.col.playerOrPair': 'Player or pair',
   'table.col.nation': 'Nation',
   'table.col.livePoints': 'Live points',
+  'table.col.next': 'Next',
+  'table.col.max': 'Max',
+  'table.col.nextTitle': 'Live ranking points if winning next match',
+  'table.col.maxTitle': 'Live ranking points if winning current tournament',
   'table.col.thisWeek': 'This week',
+  'table.col.lastWeek': 'Last week',
+  'table.col.lastWeekTitle':
+    'Previous week completed tournament result and official ranking/points change',
+  'table.lastWeekShort': 'Last wk',
+  'table.ptsUnit': 'pts',
   'table.col.officialPts': 'Official pts',
   'table.col.points': 'Points',
   'table.col.ptsChange': 'Pts change',
@@ -330,6 +341,9 @@ const EN_DICT = {
   'table.col.finals': 'Finals',
   'table.col.semis': 'Semis',
   'table.col.actions': 'Actions',
+  'table.nextRoundTooltip': 'If winning next match ({round})',
+  'table.winTitleTooltip': 'If winning tournament title',
+  'table.notApplicableAria': 'Not applicable',
   'table.placesUpSr': 'places up',
   'table.placesDownSr': 'places down',
   'table.unchangedSr': 'unchanged',
@@ -387,6 +401,9 @@ const EN_DICT = {
   'dossier.official': 'Official',
   'dossier.thisWeek': 'This week',
   'dossier.liveTotal': 'Live total',
+  'dossier.nextWin': 'Next (Win {round})',
+  'dossier.nextWinGeneric': 'Next match win',
+  'dossier.maxTitle': 'Max (Win title)',
   'dossier.reconciliationNote': 'BWF prize-tier and V5/V6 adjustment',
   'dossier.removedFromTop10': 'Removed from Top 10 this week',
   'dossier.liveProjectedTotal': 'Live projected total',
@@ -618,6 +635,8 @@ const ZH_CN_DICT: Record<TranslationKey, string> = {
   'table.sort.rank': '排序：排名',
   'table.sort.move': '排序：涨跌',
   'table.sort.points': '排序：积分',
+  'table.sort.next': '排序：下轮',
+  'table.sort.max': '排序：最高',
   'table.sort.week': '排序：本周',
   'table.sort.delta': '排序：分差',
   'table.sort.titles': '排序：冠军',
@@ -640,7 +659,15 @@ const ZH_CN_DICT: Record<TranslationKey, string> = {
   'table.col.playerOrPair': '选手 / 组合',
   'table.col.nation': '协会',
   'table.col.livePoints': '实时积分',
+  'table.col.next': '下轮',
+  'table.col.max': '最高',
+  'table.col.nextTitle': '若赢得下一场比赛后的实时积分',
+  'table.col.maxTitle': '若夺得本站冠军后的实时积分',
   'table.col.thisWeek': '本周得分',
+  'table.col.lastWeek': '上周赛果',
+  'table.col.lastWeekTitle': '上周已完赛赛事成绩及官方排名与积分变化',
+  'table.lastWeekShort': '上周',
+  'table.ptsUnit': '分',
   'table.col.officialPts': '官方积分',
   'table.col.points': '积分',
   'table.col.ptsChange': '积分变化',
@@ -649,6 +676,9 @@ const ZH_CN_DICT: Record<TranslationKey, string> = {
   'table.col.finals': '决赛',
   'table.col.semis': '四强',
   'table.col.actions': '操作',
+  'table.nextRoundTooltip': '若赢得下一场（{round}）',
+  'table.winTitleTooltip': '若夺得本站冠军',
+  'table.notApplicableAria': '不适用',
   'table.placesUpSr': '位上升',
   'table.placesDownSr': '位下降',
   'table.unchangedSr': '排名不变',
@@ -706,6 +736,9 @@ const ZH_CN_DICT: Record<TranslationKey, string> = {
   'dossier.official': '官方积分',
   'dossier.thisWeek': '本周净增减',
   'dossier.liveTotal': '实时总分',
+  'dossier.nextWin': '下轮（赢{round}）',
+  'dossier.nextWinGeneric': '赢下轮后',
+  'dossier.maxTitle': '最高（夺冠）',
   'dossier.reconciliationNote': 'BWF 赛事奖金档位与 V5/V6 积分微调',
   'dossier.removedFromTop10': '本周移出有效前十站',
   'dossier.liveProjectedTotal': '实时预测总积分',
@@ -935,6 +968,8 @@ const MS_MY_DICT: Record<TranslationKey, string> = {
   'table.sort.rank': 'Isih: Ranking',
   'table.sort.move': 'Isih: Perubahan',
   'table.sort.points': 'Isih: Mata',
+  'table.sort.next': 'Isih: Seterusnya',
+  'table.sort.max': 'Isih: Maks',
   'table.sort.week': 'Isih: Minggu',
   'table.sort.delta': 'Isih: Beza',
   'table.sort.titles': 'Isih: Juara',
@@ -957,7 +992,16 @@ const MS_MY_DICT: Record<TranslationKey, string> = {
   'table.col.playerOrPair': 'Pemain atau beregu',
   'table.col.nation': 'Negara',
   'table.col.livePoints': 'Mata langsung',
+  'table.col.next': 'Seterusnya',
+  'table.col.max': 'Maks',
+  'table.col.nextTitle': 'Mata ranking langsung jika memenangi perlawanan seterusnya',
+  'table.col.maxTitle': 'Mata ranking langsung jika menjuarai kejohanan semasa',
   'table.col.thisWeek': 'Minggu ini',
+  'table.col.lastWeek': 'Minggu lalu',
+  'table.col.lastWeekTitle':
+    'Keputusan kejohanan tamat minggu lalu serta perubahan ranking dan mata rasmi',
+  'table.lastWeekShort': 'Mgg lalu',
+  'table.ptsUnit': 'mata',
   'table.col.officialPts': 'Mata rasmi',
   'table.col.points': 'Mata',
   'table.col.ptsChange': 'Beza mata',
@@ -966,6 +1010,9 @@ const MS_MY_DICT: Record<TranslationKey, string> = {
   'table.col.finals': 'Akhir',
   'table.col.semis': 'Separuh Akhir',
   'table.col.actions': 'Tindakan',
+  'table.nextRoundTooltip': 'Jika menang perlawanan seterusnya ({round})',
+  'table.winTitleTooltip': 'Jika menjuarai kejohanan semasa',
+  'table.notApplicableAria': 'Tidak berkenaan',
   'table.placesUpSr': 'anak tangga naik',
   'table.placesDownSr': 'anak tangga turun',
   'table.unchangedSr': 'kekal',
@@ -1023,6 +1070,9 @@ const MS_MY_DICT: Record<TranslationKey, string> = {
   'dossier.official': 'Rasmi',
   'dossier.thisWeek': 'Minggu ini',
   'dossier.liveTotal': 'Jumlah langsung',
+  'dossier.nextWin': 'Seterusnya (Menang {round})',
+  'dossier.nextWinGeneric': 'Menang pusingan seterusnya',
+  'dossier.maxTitle': 'Maks (Juara)',
   'dossier.reconciliationNote': 'Pelarasan peringkat hadiah BWF dan V5/V6',
   'dossier.removedFromTop10': 'Dikeluarkan daripada 10 Terbaik minggu ini',
   'dossier.liveProjectedTotal': 'Jumlah jangkaan langsung',
@@ -1313,49 +1363,77 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       const trimmed = round.trim();
       const lower = trimmed.toLowerCase();
 
-      if (locale === 'zh-CN') {
-        if (lower === 'winner' || lower === 'champion' || lower === 'w') return '冠军';
-        if (lower === 'runner-up' || lower === 'finalist' || lower === 'f' || lower === 'final') return '亚军';
-        if (lower === 'semifinalist' || lower === 'semi-finalist' || lower === 'sf' || lower === '3-4 (sf)' || lower === '3/4') return '四强';
-        if (lower === 'quarterfinalist' || lower === 'quarter-finalist' || lower === 'qf' || lower === '5-8 (qf)' || lower === '5/8') return '八强';
-        if (lower === 'round of 16' || lower === 'r16' || lower === '9/16') return '16强';
-        if (lower === 'round of 32' || lower === 'r32' || lower === '17/32') return '32强';
-        if (lower === 'round of 64' || lower === 'r64' || lower === '33/64') return '64强';
-        if (lower === 'group stage') return '小组赛';
-        if (lower === 'qualifying' || lower === 'qualification') return '资格赛';
-        if (lower === 'withdrew') return '退赛';
-        const intoMatch = /^into\s+(.+)$/i.exec(trimmed);
-        if (intoMatch) {
-          const inner = intoMatch[1].trim().toLowerCase();
+      const mapSimpleRound = (raw: string, targetLocale: 'zh-CN' | 'ms-MY'): string | null => {
+        const l = raw.trim().toLowerCase();
+        if (targetLocale === 'zh-CN') {
+          if (l === 'winner' || l === 'champion' || l === 'w') return '冠军';
+          if (l === 'final' || l === 'f') return '决赛';
+          if (l === 'runner-up' || l === 'finalist' || l === 'finalist (min. ru)') return '亚军';
+          if (l === 'semifinalist' || l === 'semi-finalist' || l === 'sf' || l === '3-4 (sf)' || l === 'sf (3–4)' || l === '3/4') return '四强';
+          if (l === 'quarterfinalist' || l === 'quarter-finalist' || l === 'qf' || l === '5-8 (qf)' || l === 'qf (5–8)' || l === '5/8') return '八强';
+          if (l === 'round of 16' || l === 'r16' || l === 'r16 (9–16)' || l === '9/16') return '16强';
+          if (l === 'round of 32' || l === 'r32' || l === 'r32 (17–32)' || l === '17/32') return '32强';
+          if (l === 'round of 64' || l === 'r64' || l === 'r64 (33–64)' || l === '33/64') return '64强';
+          if (l === 'r128' || l === 'r128 / qual.') return '128强 / 资格赛';
+          if (l === 'group stage' || l === 'group') return '小组赛';
+          if (l === 'group (3rd)') return '小组第3';
+          if (l === 'group (4th)') return '小组第4';
+          if (l === 'qualifying' || l === 'qualification') return '资格赛';
+          if (l === 'withdrew') return '退赛';
+          return null;
+        }
+        if (l === 'winner' || l === 'champion' || l === 'w') return 'Juara';
+        if (l === 'final' || l === 'f') return 'Akhir';
+        if (l === 'runner-up' || l === 'finalist' || l === 'finalist (min. ru)') return 'Naib Juara';
+        if (l === 'semifinalist' || l === 'semi-finalist' || l === 'sf' || l === '3-4 (sf)' || l === 'sf (3–4)' || l === '3/4') return 'Separuh Akhir';
+        if (l === 'quarterfinalist' || l === 'quarter-finalist' || l === 'qf' || l === '5-8 (qf)' || l === 'qf (5–8)' || l === '5/8') return 'Suku Akhir';
+        if (l === 'round of 16' || l === 'r16' || l === 'r16 (9–16)' || l === '9/16') return 'Pusingan 16';
+        if (l === 'round of 32' || l === 'r32' || l === 'r32 (17–32)' || l === '17/32') return 'Pusingan 32';
+        if (l === 'round of 64' || l === 'r64' || l === 'r64 (33–64)' || l === '33/64') return 'Pusingan 64';
+        if (l === 'r128' || l === 'r128 / qual.') return 'Pusingan 128';
+        if (l === 'group stage' || l === 'group') return 'Peringkat Kumpulan';
+        if (l === 'group (3rd)') return 'Kumpulan (Ke-3)';
+        if (l === 'group (4th)') return 'Kumpulan (Ke-4)';
+        if (l === 'qualifying' || l === 'qualification') return 'Kelayakan';
+        if (l === 'withdrew') return 'Tarik Diri';
+        return null;
+      };
+
+      const targetLocale = locale === 'zh-CN' ? 'zh-CN' : 'ms-MY';
+      const direct = mapSimpleRound(trimmed, targetLocale);
+      if (direct) return direct;
+
+      const scheduledMatch = /^scheduled\s*·\s*(.+)$/i.exec(trimmed);
+      if (scheduledMatch) {
+        const inner = mapSimpleRound(scheduledMatch[1], targetLocale) ?? scheduledMatch[1].trim();
+        return targetLocale === 'zh-CN' ? `待赛 · ${inner}` : `Dijadualkan · ${inner}`;
+      }
+
+      const intoMatch = /^into\s+(.+)$/i.exec(trimmed);
+      if (intoMatch) {
+        const inner = intoMatch[1].trim().toLowerCase();
+        if (targetLocale === 'zh-CN') {
           if (inner === 'final' || inner === 'f') return '晋级决赛';
           if (inner === 'sf' || inner === 'semifinals' || inner === 'semi-finals') return '晋级四强';
           if (inner === 'qf' || inner === 'quarterfinals' || inner === 'quarter-finals') return '晋级八强';
           if (inner === 'r16' || inner === 'round of 16') return '晋级16强';
           if (inner === 'r32' || inner === 'round of 32') return '晋级32强';
+        } else {
+          if (inner === 'final' || inner === 'f') return 'Ke Akhir';
+          if (inner === 'sf' || inner === 'semifinals' || inner === 'semi-finals') return 'Ke Separuh Akhir';
+          if (inner === 'qf' || inner === 'quarterfinals' || inner === 'quarter-finals') return 'Ke Suku Akhir';
+          if (inner === 'r16' || inner === 'round of 16') return 'Ke Pusingan 16';
+          if (inner === 'r32' || inner === 'round of 32') return 'Ke Pusingan 32';
         }
-        return trimmed;
       }
 
-      // ms-MY
-      if (lower === 'winner' || lower === 'champion' || lower === 'w') return 'Juara';
-      if (lower === 'runner-up' || lower === 'finalist' || lower === 'f' || lower === 'final') return 'Naib Juara';
-      if (lower === 'semifinalist' || lower === 'semi-finalist' || lower === 'sf' || lower === '3-4 (sf)' || lower === '3/4') return 'Separuh Akhir';
-      if (lower === 'quarterfinalist' || lower === 'quarter-finalist' || lower === 'qf' || lower === '5-8 (qf)' || lower === '5/8') return 'Suku Akhir';
-      if (lower === 'round of 16' || lower === 'r16' || lower === '9/16') return 'Pusingan 16';
-      if (lower === 'round of 32' || lower === 'r32' || lower === '17/32') return 'Pusingan 32';
-      if (lower === 'round of 64' || lower === 'r64' || lower === '33/64') return 'Pusingan 64';
-      if (lower === 'group stage') return 'Peringkat Kumpulan';
-      if (lower === 'qualifying' || lower === 'qualification') return 'Kelayakan';
-      if (lower === 'withdrew') return 'Tarik Diri';
-      const intoMatch = /^into\s+(.+)$/i.exec(trimmed);
-      if (intoMatch) {
-        const inner = intoMatch[1].trim().toLowerCase();
-        if (inner === 'final' || inner === 'f') return 'Ke Akhir';
-        if (inner === 'sf' || inner === 'semifinals' || inner === 'semi-finals') return 'Ke Separuh Akhir';
-        if (inner === 'qf' || inner === 'quarterfinals' || inner === 'quarter-finals') return 'Ke Suku Akhir';
-        if (inner === 'r16' || inner === 'round of 16') return 'Ke Pusingan 16';
-        if (inner === 'r32' || inner === 'round of 32') return 'Ke Pusingan 32';
+      if (lower.startsWith('defending ')) {
+        const inner = mapSimpleRound(trimmed.slice(10), targetLocale);
+        if (inner) {
+          return targetLocale === 'zh-CN' ? `卫冕 ${inner}` : `Mempertahankan ${inner}`;
+        }
       }
+
       return trimmed;
     },
     [locale],

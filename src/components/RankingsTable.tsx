@@ -20,6 +20,7 @@ import type {
   CountryFacet,
   DisciplineCode,
   GroundingSource,
+  PreviousWeekResult,
   RankedEntry,
   RankingMode,
   SortDirection,
@@ -200,6 +201,88 @@ export function RankingsTable({
   );
   const officialHref =
     safeExternalHref(officialSource?.uri) ?? 'https://bwfbadminton.com/rankings/?id=2';
+
+  const renderPreviousWeekCell = (pw: PreviousWeekResult | null | undefined) => {
+    if (!pw) {
+      return (
+        <span className="text-[var(--text-muted)]" aria-label={t('table.notApplicableAria')}>
+          —
+        </span>
+      );
+    }
+
+    const roundText = pw.roundLabel ? translateRoundLabel(pw.roundLabel) : null;
+    const rankSummary =
+      pw.rankChange > 0 ? `+${pw.rankChange}` : pw.rankChange < 0 ? `${pw.rankChange}` : '0';
+    const ptsSummary =
+      pw.pointsDelta > 0
+        ? `+${formatPoints(pw.pointsDelta)} ${t('table.ptsUnit')}`
+        : pw.pointsDelta < 0
+          ? `${formatPoints(pw.pointsDelta)} ${t('table.ptsUnit')}`
+          : `0 ${t('table.ptsUnit')}`;
+    const tooltipParts: string[] = [];
+    if (pw.tournamentName) {
+      const eventLine = roundText ? `${pw.tournamentName} · ${roundText}` : pw.tournamentName;
+      tooltipParts.push(
+        pw.earnedPoints > 0
+          ? `${eventLine} (+${formatPoints(pw.earnedPoints)} ${t('table.ptsUnit')})`
+          : eventLine,
+      );
+    }
+    tooltipParts.push(`${rankSummary} · ${ptsSummary}`);
+
+    return (
+      <div className="flex flex-col items-end gap-0.5" title={tooltipParts.join(' | ')}>
+        <div className="flex items-center justify-end gap-1.5 text-label tabular-nums whitespace-nowrap">
+          {pw.rankChange > 0 ? (
+            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--status-up)]">
+              <ArrowUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>+{pw.rankChange}</span>
+            </span>
+          ) : pw.rankChange < 0 ? (
+            <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--status-down)]">
+              <ArrowDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{pw.rankChange}</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-0.5 text-[var(--text-muted)]">
+              <Minus className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>0</span>
+            </span>
+          )}
+          <span aria-hidden="true" className="text-[var(--text-muted)]">
+            ·
+          </span>
+          {pw.pointsDelta > 0 ? (
+            <span className="font-semibold text-[var(--status-up)]">
+              +{formatPoints(pw.pointsDelta)}
+            </span>
+          ) : pw.pointsDelta < 0 ? (
+            <span className="font-semibold text-[var(--status-down)]">
+              {formatPoints(pw.pointsDelta)}
+            </span>
+          ) : (
+            <span className="text-[var(--text-muted)]">0 {t('table.ptsUnit')}</span>
+          )}
+        </div>
+        {pw.tournamentName && (
+          <div className="flex items-center justify-end gap-1 text-compact text-[var(--text-muted)] max-w-[215px]">
+            <span className="truncate">{pw.tournamentName}</span>
+            {roundText && (
+              <>
+                <span aria-hidden="true" className="shrink-0">
+                  ·
+                </span>
+                <span className="shrink-0 font-semibold text-[var(--text-secondary)]">
+                  {roundText}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -660,6 +743,76 @@ export function RankingsTable({
                         </>
                       )}
                     </div>
+
+                    {mode === 'live' &&
+                      entry.nextPoints !== null &&
+                      entry.nextPoints !== undefined &&
+                      entry.maxPoints !== null &&
+                      entry.maxPoints !== undefined && (
+                        <div className="flex flex-wrap items-center gap-x-2 text-compact tabular-nums text-[var(--text-muted)]">
+                          <span>
+                            {t('table.col.next')}:{' '}
+                            <span className="font-semibold text-[var(--text-secondary)]">
+                              {formatPoints(entry.nextPoints)}
+                            </span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t('table.col.max')}:{' '}
+                            <span className="font-semibold text-[var(--accent-court-ink)]">
+                              {formatPoints(entry.maxPoints)}
+                            </span>
+                          </span>
+                        </div>
+                      )}
+
+                    {(mode === 'live' || mode === 'world') && entry.previousWeekResult && (
+                      <div className="flex flex-wrap items-center gap-x-1.5 text-compact tabular-nums text-[var(--text-muted)]">
+                        <span>{t('table.lastWeekShort')}:</span>
+                        <span
+                          className={`font-semibold ${
+                            entry.previousWeekResult.rankChange > 0
+                              ? 'text-[var(--status-up)]'
+                              : entry.previousWeekResult.rankChange < 0
+                                ? 'text-[var(--status-down)]'
+                                : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {entry.previousWeekResult.rankChange > 0
+                            ? `+${entry.previousWeekResult.rankChange}`
+                            : entry.previousWeekResult.rankChange}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            entry.previousWeekResult.pointsDelta > 0
+                              ? 'font-semibold text-[var(--status-up)]'
+                              : entry.previousWeekResult.pointsDelta < 0
+                                ? 'font-semibold text-[var(--status-down)]'
+                                : ''
+                          }
+                        >
+                          {entry.previousWeekResult.pointsDelta > 0
+                            ? `+${formatPoints(entry.previousWeekResult.pointsDelta)}`
+                            : entry.previousWeekResult.pointsDelta < 0
+                              ? formatPoints(entry.previousWeekResult.pointsDelta)
+                              : `0 ${t('table.ptsUnit')}`}
+                        </span>
+                        {entry.previousWeekResult.tournamentName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-[140px]">
+                              {entry.previousWeekResult.tournamentName}
+                            </span>
+                            {entry.previousWeekResult.roundLabel && (
+                              <span className="font-semibold text-[var(--text-secondary)] shrink-0">
+                                ({translateRoundLabel(entry.previousWeekResult.roundLabel)})
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Points & Quick Watchlist Star */}
@@ -822,7 +975,7 @@ export function RankingsTable({
 
                 {mode === 'live' ? (
                   <>
-                    <th scope="col" aria-sort={getAriaSort('points')} className="py-3 px-3 text-right min-w-[140px]">
+                    <th scope="col" aria-sort={getAriaSort('points')} className="py-3 px-3 text-right min-w-[124px]">
                       <button
                         type="button"
                         aria-description={t('table.sortableAria')}
@@ -835,8 +988,22 @@ export function RankingsTable({
                     </th>
                     <th
                       scope="col"
+                      title={t('table.col.nextTitle')}
+                      className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                    >
+                      {t('table.col.next')}
+                    </th>
+                    <th
+                      scope="col"
+                      title={t('table.col.maxTitle')}
+                      className="py-3 px-3 text-right w-28 whitespace-nowrap"
+                    >
+                      {t('table.col.max')}
+                    </th>
+                    <th
+                      scope="col"
                       aria-sort={getAriaSort('earnedThisWeek')}
-                      className="py-3 px-3 text-right w-32 hidden md:table-cell"
+                      className="py-3 px-3 text-right w-28 hidden lg:table-cell"
                     >
                       <button
                         type="button"
@@ -848,7 +1015,14 @@ export function RankingsTable({
                         {renderSortIcon('earnedThisWeek')}
                       </button>
                     </th>
-                    <th scope="col" className="py-3 px-3 text-right w-28 hidden lg:table-cell whitespace-nowrap">
+                    <th
+                      scope="col"
+                      title={t('table.col.lastWeekTitle')}
+                      className="py-3 px-3 text-right min-w-[180px] whitespace-nowrap"
+                    >
+                      {t('table.col.lastWeek')}
+                    </th>
+                    <th scope="col" className="py-3 px-3 text-right w-24 hidden xl:table-cell whitespace-nowrap">
                       {t('table.col.officialPts')}
                     </th>
                   </>
@@ -879,6 +1053,13 @@ export function RankingsTable({
                         <span>{t('table.col.ptsChange')}</span>
                         {renderSortIcon('pointsDelta')}
                       </button>
+                    </th>
+                    <th
+                      scope="col"
+                      title={t('table.col.lastWeekTitle')}
+                      className="py-3 px-3 text-right min-w-[185px] whitespace-nowrap"
+                    >
+                      {t('table.col.lastWeek')}
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-28 hidden lg:table-cell whitespace-nowrap">
                       {t('table.col.gapToLeader')}
@@ -935,12 +1116,46 @@ export function RankingsTable({
                     <td className="py-3 px-3">
                       <div className="ml-auto h-4 w-20 rounded bg-[var(--surface-subtle)] animate-pulse" />
                     </td>
-                    <td className="py-3 px-3 hidden md:table-cell">
-                      <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
-                    </td>
-                    <td className="py-3 px-3 hidden lg:table-cell">
-                      <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
-                    </td>
+                    {mode === 'live' ? (
+                      <>
+                        <td className="py-3 px-3">
+                          <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3 hidden lg:table-cell">
+                          <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="ml-auto h-4 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3 hidden xl:table-cell">
+                          <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                      </>
+                    ) : mode === 'world' ? (
+                      <>
+                        <td className="py-3 px-3 hidden md:table-cell">
+                          <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="ml-auto h-4 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3 hidden lg:table-cell">
+                          <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="py-3 px-3 hidden md:table-cell">
+                          <div className="ml-auto h-4 w-14 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                        <td className="py-3 px-3 hidden lg:table-cell">
+                          <div className="ml-auto h-4 w-16 rounded bg-[var(--surface-subtle)] animate-pulse" />
+                        </td>
+                      </>
+                    )}
                     <td className="py-3 pl-3 pr-6">
                       <div className="ml-auto h-4 w-12 rounded bg-[var(--surface-subtle)] animate-pulse" />
                     </td>
@@ -948,7 +1163,10 @@ export function RankingsTable({
                 ))
               ) : entries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-14 text-center">
+                  <td
+                    colSpan={mode === 'live' ? 11 : mode === 'world' ? 9 : 8}
+                    className="px-6 py-14 text-center"
+                  >
                     <p className="text-body font-semibold text-[var(--text-primary)]">
                       {t('table.emptyTitle')}
                     </p>
@@ -1136,8 +1354,87 @@ export function RankingsTable({
                             </div>
                           </td>
 
+                          {/* Next: Live ranking points if player wins next match */}
+                          <td className="py-3 px-3 text-right text-label tabular-nums whitespace-nowrap">
+                            {entry.nextPoints !== null && entry.nextPoints !== undefined ? (
+                              (() => {
+                                const nextGain = entry.nextPoints - entry.points;
+                                const nextRoundText = entry.liveActivity?.nextRoundLabel
+                                  ? translateRoundLabel(entry.liveActivity.nextRoundLabel)
+                                  : null;
+                                return (
+                                  <div
+                                    className="flex flex-col items-end"
+                                    title={
+                                      nextRoundText
+                                        ? t('table.nextRoundTooltip', { round: nextRoundText })
+                                        : t('table.col.nextTitle')
+                                    }
+                                  >
+                                    <span className="font-semibold text-[var(--text-primary)]">
+                                      {formatPoints(entry.nextPoints)}
+                                    </span>
+                                    <span
+                                      className={`text-compact ${
+                                        nextGain > 0
+                                          ? 'text-[var(--status-up)] font-medium'
+                                          : 'text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      {nextGain > 0
+                                        ? `+${formatPoints(nextGain)}`
+                                        : nextRoundText ?? '+0'}
+                                    </span>
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <span
+                                className="text-[var(--text-muted)]"
+                                aria-label={t('table.notApplicableAria')}
+                              >
+                                —
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Max: Live ranking points if player wins the ongoing tournament */}
+                          <td className="py-3 px-3 text-right text-label tabular-nums whitespace-nowrap">
+                            {entry.maxPoints !== null && entry.maxPoints !== undefined ? (
+                              (() => {
+                                const maxGain = entry.maxPoints - entry.points;
+                                return (
+                                  <div
+                                    className="flex flex-col items-end"
+                                    title={t('table.winTitleTooltip')}
+                                  >
+                                    <span className="font-semibold text-[var(--accent-court-ink)]">
+                                      {formatPoints(entry.maxPoints)}
+                                    </span>
+                                    <span
+                                      className={`text-compact ${
+                                        maxGain > 0
+                                          ? 'text-[var(--status-up)] font-medium'
+                                          : 'text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      {maxGain > 0 ? `+${formatPoints(maxGain)}` : '+0'}
+                                    </span>
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <span
+                                className="text-[var(--text-muted)]"
+                                aria-label={t('table.notApplicableAria')}
+                              >
+                                —
+                              </span>
+                            )}
+                          </td>
+
                           {/* Points Earned This Week + Net Projected Change */}
-                          <td className="py-3 px-3 text-right text-label tabular-nums hidden md:table-cell whitespace-nowrap">
+                          <td className="py-3 px-3 text-right text-label tabular-nums hidden lg:table-cell whitespace-nowrap">
                             {(entry.earnedThisWeek ?? 0) > 0 || (entry.projectedDelta ?? 0) !== 0 ? (
                               <div className="flex flex-col items-end">
                                 {(entry.earnedThisWeek ?? 0) > 0 && (
@@ -1166,8 +1463,13 @@ export function RankingsTable({
                             )}
                           </td>
 
+                          {/* Previous Week Completed Tournament & Official Rank/Points Changes */}
+                          <td className="py-3 px-3 text-right">
+                            {renderPreviousWeekCell(entry.previousWeekResult)}
+                          </td>
+
                           {/* Official Tuesday Baseline Points */}
-                          <td className="py-3 px-3 text-right text-label tabular-nums text-[var(--text-muted)] hidden lg:table-cell whitespace-nowrap">
+                          <td className="py-3 px-3 text-right text-label tabular-nums text-[var(--text-muted)] hidden xl:table-cell whitespace-nowrap">
                             {formatPoints(entry.officialPoints ?? entry.points)}
                           </td>
                         </>
@@ -1208,6 +1510,11 @@ export function RankingsTable({
                             ) : (
                               <span className="text-[var(--text-muted)]">0</span>
                             )}
+                          </td>
+
+                          {/* Previous Week Completed Tournament & Official Rank/Points Changes */}
+                          <td className="py-3 px-3 text-right">
+                            {renderPreviousWeekCell(entry.previousWeekResult)}
                           </td>
 
                           {/* Gap to #1 */}

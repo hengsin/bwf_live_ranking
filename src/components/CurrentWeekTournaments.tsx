@@ -321,7 +321,7 @@ export function CurrentWeekTournaments({
                       <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
                       <span
                         className={`text-label font-medium whitespace-nowrap ${
-                          item.status === 'Completed'
+                          item.status === 'Completed' || item.status === 'Upcoming'
                             ? 'text-[var(--text-muted)]'
                             : 'text-[var(--status-up)]'
                         }`}
