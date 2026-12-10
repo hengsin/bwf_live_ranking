@@ -3365,6 +3365,7 @@ export function buildPlayerLivePointsBreakdown(params: {
   weekDisplay: string;
   weekStart?: string;
   weekEnd: string;
+  activeTournamentNames?: string[];
 }): LivePointsBreakdown {
   const {
     officialPoints,
@@ -3376,6 +3377,7 @@ export function buildPlayerLivePointsBreakdown(params: {
     weekDisplay,
     weekStart,
     weekEnd,
+    activeTournamentNames,
   } = params;
 
   const isUnderTen = tournamentsCount !== undefined && tournamentsCount < 10;
@@ -3479,10 +3481,14 @@ export function buildPlayerLivePointsBreakdown(params: {
     }
   }
 
-  // Track which prior items expire this week (explicitly tagged, 52-week rolling window, or prior-year edition of current live event)
+  // Track which prior items expire this week (explicitly tagged, 52-week rolling window, or prior-year edition of any active live event)
   const expiringItemNames = new Set(
     prior
-      .filter((t) => t.isExpiring || isPriorTournamentExpiringThisWeek(t, weekStart, matchedProgress))
+      .filter(
+        (t) =>
+          t.isExpiring ||
+          isPriorTournamentExpiringThisWeek(t, weekStart, matchedProgress, activeTournamentNames),
+      )
       .map((t) => t.tournament.toLowerCase()),
   );
 
@@ -3588,7 +3594,8 @@ export function buildPlayerLivePointsBreakdown(params: {
     }
 
     const eleventhFloor = weekStart
-      ? inspectFloorExpiringForWeek(floorData, weekStart, matchedProgress).nonExpiringEleventhFloor
+      ? inspectFloorExpiringForWeek(floorData, weekStart, matchedProgress, activeTournamentNames)
+          .nonExpiringEleventhFloor
       : (floorData.eleventhBestFloor ?? 0);
     if (matchedProgress && projection.earnedThisWeek > 0 && projection.earnedThisWeek >= eleventhFloor) {
       liveAddedItems.push({
@@ -3908,6 +3915,7 @@ export function isPriorTournamentExpiringThisWeek(
   prior: ParsedPriorTournament,
   weekStartIso: string | undefined,
   matchedProgress?: PlayerTournamentProgress,
+  activeTournamentNames?: string[],
 ): boolean {
   if (prior.isExpiring) return true;
   if (!weekStartIso) return false;
@@ -3934,6 +3942,19 @@ export function isPriorTournamentExpiringThisWeek(
     return true;
   }
 
+  // BWF Clause 2.2: When a recurring annual tournament (e.g. BWF World Tour Finals) is held in an
+  // earlier calendar week than the prior year, the prior-year edition expires for ALL players —
+  // including players who did not qualify for or enter the current edition.
+  if (
+    activeTournamentNames &&
+    activeTournamentNames.length > 0 &&
+    activeTournamentNames.some((tourName) =>
+      isSameAnnualTournamentEdition(prior.tournament, prior.date, tourName, curYw.year),
+    )
+  ) {
+    return true;
+  }
+
   return false;
 }
 
@@ -3946,6 +3967,7 @@ export function inspectFloorExpiringForWeek(
   floorData: PlayerFloorResult | null | undefined,
   weekStartIso: string | undefined,
   matchedProgress?: PlayerTournamentProgress,
+  activeTournamentNames?: string[],
 ): FloorExpiryInfo {
   if (!floorData || !weekStartIso || floorData.priorTournaments.length === 0) {
     return {
@@ -3964,7 +3986,7 @@ export function inspectFloorExpiringForWeek(
 
   const curYw = getIsoYearWeek(weekStartIso);
   const expiringCountedList = counted.filter((t) =>
-    isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress),
+    isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress, activeTournamentNames),
   );
 
   // Prefer the exact previous-year edition of the active tournament if multiple somehow matched
@@ -3986,7 +4008,10 @@ export function inspectFloorExpiringForWeek(
   }
 
   const remainingOutside = outside
-    .filter((t) => !isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress))
+    .filter(
+      (t) =>
+        !isPriorTournamentExpiringThisWeek(t, weekStartIso, matchedProgress, activeTournamentNames),
+    )
     .sort((a, b) => b.points - a.points);
 
   const nonExpiringEleventhFloor =
@@ -4806,6 +4831,81 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       }
     }
 
+    // BWF Clause 2.2: If an annual tournament (such as BWF World Tour Finals) is scheduled in an
+    // earlier calendar week this year than last year (e.g. Week 50 in 2026 vs Week 51 in 2025),
+    // promote its prior-year results from `prevYearActiveByDiscipline` into expiring results for
+    // ALL participants (even those who did not qualify for this year's edition).
+    const activeLiveTournaments = ongoingTournaments.filter((t) => t.status !== 'Upcoming');
+    const remainingPrevYearActive: Record<DisciplineCode, PlayerTournamentProgress[]> = {
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    };
+    const progressToExpiring = (p: PlayerTournamentProgress): ExpiringResult => {
+      const finishLabel =
+        p.finishIndex === 0
+          ? 'Defending Champion'
+          : p.finishIndex === 1
+            ? 'Defending Finalist'
+            : p.finishIndex === 2
+              ? 'Defending Semifinalist'
+              : `Defending ${p.roundLabel}`;
+      return {
+        competitorName: p.competitorName,
+        normalizedKey: p.normalizedKey,
+        tokenKey: p.tokenKey,
+        discipline: p.discipline,
+        tournamentName: p.tournamentName,
+        expiringPoints: p.earnedPoints,
+        lastYearFinish: finishLabel,
+        resultUrl: p.resultUrl,
+      };
+    };
+
+    for (const disc of VALID_DISCIPLINES) {
+      const prevSources = [
+        ...(prevYearActiveByDiscipline[disc] ?? []),
+        ...(prevYearCalendarWindow?.prevYearActiveByDiscipline[disc] ?? []),
+      ];
+      const seenPrevKeys = new Set<string>();
+      for (const p of prevSources) {
+        const dedupKey = `${p.normalizedKey}|${p.tournamentName.toLowerCase()}`;
+        if (seenPrevKeys.has(dedupKey)) continue;
+        seenPrevKeys.add(dedupKey);
+
+        const matchesCompleted = completedTournaments.some((ct) =>
+          sameTournamentName(ct.name, p.tournamentName),
+        );
+        const matchesActiveLive = activeLiveTournaments.some((ot) =>
+          sameTournamentName(ot.name, p.tournamentName),
+        );
+
+        if (matchesCompleted) {
+          const alreadyExists = completedExpiringByDiscipline[disc].some(
+            (e) =>
+              e.normalizedKey === p.normalizedKey &&
+              sameTournamentName(e.tournamentName, p.tournamentName),
+          );
+          if (!alreadyExists && p.earnedPoints > 0) {
+            completedExpiringByDiscipline[disc].push(progressToExpiring(p));
+          }
+        } else if (matchesActiveLive) {
+          const alreadyExists = expiringByDiscipline[disc].some(
+            (e) =>
+              e.normalizedKey === p.normalizedKey &&
+              sameTournamentName(e.tournamentName, p.tournamentName),
+          );
+          if (!alreadyExists && p.earnedPoints > 0) {
+            expiringByDiscipline[disc].push(progressToExpiring(p));
+          }
+        } else {
+          remainingPrevYearActive[disc].push(p);
+        }
+      }
+    }
+
     const displayTournaments = ongoingTournaments;
     const liveWindow =
       hasCalendarAhead && ongoingTournaments.length > 0 ? calendarWindow : window;
@@ -4827,7 +4927,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       completedProgressByDiscipline,
       expiringByDiscipline,
       completedExpiringByDiscipline,
-      prevYearActiveByDiscipline,
+      prevYearActiveByDiscipline: remainingPrevYearActive,
       totalMatchesProcessed: ongoingMatchesProcessed,
       bwfDirectReachable: hasExtranetDirect || bwfDirect.reachable,
       dataSourceNote,
@@ -4956,6 +5056,7 @@ export interface LiveProjectionInput {
   exactEleventhBest?: number | null;
   floorData?: PlayerFloorResult | null;
   weekStart?: string;
+  activeTournamentNames?: string[];
 }
 
 export interface LiveProjectionResult {
@@ -5155,11 +5256,15 @@ export function computeLiveProjectionForEntry(
 
   // Primary activity record: prefer ongoing tournament when active, else highest-earned completed record
   const matchedProgress = ongoingProgress ?? completedOtherProgress ?? allMatchedProgress[0];
-  const matchedExpiring = matchPlayerRecord(entry.name, disciplineExpiring, entry.countryCode);
+  const matchedExpiring =
+    matchAllPlayerRecords(entry.name, disciplineExpiring, entry.countryCode).sort(
+      (a, b) => b.expiringPoints - a.expiringPoints,
+    )[0] ?? undefined;
   const floorExpiry = inspectFloorExpiringForWeek(
     entry.floorData,
     entry.weekStart,
     completedOtherProgress ?? matchedProgress,
+    entry.activeTournamentNames,
   );
 
   const isStillInTournament = Boolean(ongoingProgress);

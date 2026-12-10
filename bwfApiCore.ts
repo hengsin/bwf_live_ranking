@@ -2068,6 +2068,7 @@ async function applyCompletedTournamentsToOfficialPool(params: {
         exactEleventhBest: rawFloor ? rawFloor.eleventhBestFloor : null,
         floorData: rawFloor,
         weekStart: liveWeek.completedWeekStart,
+        activeTournamentNames: liveWeek.completedTournaments.map((t) => t.name),
       },
       completedProgress,
       completedExpiring,
@@ -2498,6 +2499,9 @@ export function handleRankings(
           });
 
         // 2. Apply BWF Section 5.3.3.1 V6.0 live points projection ONLY for ongoing tournaments
+        const activeLiveTournamentNames = liveWeek.tournaments
+          .filter((t) => t.status !== 'Upcoming')
+          .map((t) => t.name);
         const projectedPool: RankedEntry[] = officialBaselinePool.map((entry) => {
           const floorData =
             adjustedFloors.get(entry.id) ??
@@ -2515,6 +2519,7 @@ export function handleRankings(
               exactEleventhBest: floorData ? floorData.eleventhBestFloor : null,
               floorData,
               weekStart: liveWeek.liveWindow.weekStart,
+              activeTournamentNames: activeLiveTournamentNames,
             },
             discProgress,
             discExpiring,
@@ -2673,6 +2678,8 @@ export function handleRankings(
                       name: entry.name,
                       countryCode: entry.countryCode,
                       points: entry.points,
+                      weekStart: liveWeek.liveWindow.weekStart,
+                      activeTournamentNames: activeLiveTournamentNames,
                     },
                     discProgress,
                     discExpiring,
@@ -3445,6 +3452,9 @@ export function handlePlayerProfile(
         let effectiveFloorData = rawFloorData;
         let effectiveTournamentsCount = matchedEntry?.tournamentsCount;
 
+        const activeLiveTournamentNames = liveWeek.tournaments
+          .filter((t) => t.status !== 'Upcoming')
+          .map((t) => t.name);
         if (matchedCompletedProgress.length > 0 || matchedCompletedExpiringAll.length > 0) {
           const compProj = computeLiveProjectionForEntry(
             {
@@ -3458,6 +3468,7 @@ export function handlePlayerProfile(
               exactEleventhBest: rawFloorData ? rawFloorData.eleventhBestFloor : null,
               floorData: rawFloorData,
               weekStart: liveWeek.completedWeekStart,
+              activeTournamentNames: liveWeek.completedTournaments.map((t) => t.name),
             },
             discCompletedProgress,
             discCompletedExpiring,
@@ -3491,6 +3502,7 @@ export function handlePlayerProfile(
             exactEleventhBest: effectiveFloorData ? effectiveFloorData.eleventhBestFloor : null,
             floorData: effectiveFloorData,
             weekStart: liveWeek.liveWindow.weekStart,
+            activeTournamentNames: activeLiveTournamentNames,
           },
           discProgress,
           discExpiring,
@@ -3506,6 +3518,7 @@ export function handlePlayerProfile(
           weekDisplay: liveWeek.liveWindow.weekDisplay,
           weekStart: liveWeek.liveWindow.weekStart,
           weekEnd: liveWeek.liveWindow.weekEnd,
+          activeTournamentNames: activeLiveTournamentNames,
         });
 
         if (matchedEntry?.profileSlug) {
