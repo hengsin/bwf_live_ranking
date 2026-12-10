@@ -2597,7 +2597,7 @@ export interface PlayerFloorResult {
   source: 'under-10' | 'profile-exact' | 'heuristic';
 }
 
-const PLAYER_FLOOR_TTL_MS = 30 * 60 * 1000;
+const PLAYER_FLOOR_TTL_MS = 60 * 60 * 1000;
 const playerFloorCache = new Map<string, { expiresAt: number; data: PlayerFloorResult }>();
 const playerFloorInFlight = new Map<string, Promise<PlayerFloorResult>>();
 
@@ -4178,6 +4178,26 @@ export function ingestExtranetSyncPayload(raw: unknown): {
     accepted: true,
     tournamentCount: validatedTournaments.length,
     matchCount: totalMatches,
+  };
+}
+
+export function getExtranetLiveSyncStatus(): {
+  fresh: boolean;
+  syncedAt: string | null;
+  expiresAt: number | null;
+} {
+  const now = Date.now();
+  if (extranetWeekCache && extranetWeekCache.expiresAt > now) {
+    return {
+      fresh: true,
+      syncedAt: extranetWeekCache.data.fetchedAt,
+      expiresAt: extranetWeekCache.expiresAt,
+    };
+  }
+  return {
+    fresh: false,
+    syncedAt: extranetWeekCache?.data.fetchedAt ?? null,
+    expiresAt: extranetWeekCache?.expiresAt ?? null,
   };
 }
 

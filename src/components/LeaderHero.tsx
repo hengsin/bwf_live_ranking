@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import heroArenaImg from '../assets/images/hero_badminton_arena_1795925425070.jpg';
+import heroArenaImg from '../assets/images/hero_badminton_arena_1795925425070.webp';
 import { DISCIPLINES } from '../types/rankings';
 import type {
   DisciplineCode,
@@ -23,7 +23,7 @@ interface LeaderHeroProps {
   onInspectPlayer: (entry: RankedEntry) => void;
 }
 
-export function LeaderHero({
+export const LeaderHero = memo(function LeaderHero({
   discipline,
   mode,
   weekLabel,
@@ -82,6 +82,8 @@ export function LeaderHero({
           <img
             src={heroArenaImg}
             alt={t('hero.arenaAlt')}
+            fetchPriority="high"
+            decoding="async"
             onError={() => setImageFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
           />
@@ -360,4 +362,4 @@ export function LeaderHero({
       </div>
     </section>
   );
-}
+});

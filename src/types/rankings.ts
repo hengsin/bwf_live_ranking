@@ -97,6 +97,7 @@ export interface RankedEntry {
   tournamentsCount?: number;
   liveActivity?: LiveActivityInfo | null;
   previousWeekResult?: PreviousWeekResult | null;
+  hasExactBreakdown?: boolean;
 }
 
 export interface GroundingSource {
@@ -134,6 +135,19 @@ export interface LiveMeta {
   bwfCalendarUrl: string;
 }
 
+export interface ExtranetRankingsSyncStatus {
+  rankingsFresh: boolean;
+  rankingsCount: number;
+  rankingsComplete: boolean;
+  rankingsExpiresAt: number | null;
+}
+
+export interface ExtranetLiveSyncStatus {
+  fresh: boolean;
+  syncedAt: string | null;
+  expiresAt: number | null;
+}
+
 export interface RankingsResponse {
   discipline: DisciplineCode;
   mode: RankingMode;
@@ -151,6 +165,7 @@ export interface RankingsResponse {
   availableCountries: CountryFacet[];
   topEntries: RankedEntry[];
   liveMeta?: LiveMeta;
+  extranetSyncStatus?: ExtranetRankingsSyncStatus;
   sources: GroundingSource[];
 }
 
@@ -198,6 +213,7 @@ export interface CurrentWeekResponse {
   dataSourceNote: string;
   pointsTable: BwfPointsRow[];
   fetchedAt: string;
+  extranetSyncStatus?: ExtranetLiveSyncStatus;
 }
 
 export interface RecentTournamentResult {

@@ -12,7 +12,7 @@ export default defineConfig(() => {
     base: './',
     define: {
       'import.meta.env.VITE_BUILD_TARGET': JSON.stringify('extension'),
-      __APP_VERSION__: JSON.stringify(pkg.version ?? '1.0.10'),
+      __APP_VERSION__: JSON.stringify(pkg.version ?? '1.1.0'),
     },
     plugins: [
       react(),
@@ -27,6 +27,14 @@ export default defineConfig(() => {
           const distAssets = path.resolve(outDir, 'src/assets');
           if (fs.existsSync(outDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+          const flagSrc = path.resolve(
+            import.meta.dirname,
+            'node_modules/flag-icons/flags/4x3',
+          );
+          const flagDist = path.resolve(outDir, 'flags/4x3');
+          if (fs.existsSync(outDir) && fs.existsSync(flagSrc)) {
+            fs.cpSync(flagSrc, flagDist, { recursive: true, force: true });
           }
         },
       },

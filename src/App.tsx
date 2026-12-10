@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CurrentWeekTournaments } from './components/CurrentWeekTournaments';
-import { HeadToHeadView } from './components/HeadToHeadView';
 import { LeaderHero } from './components/LeaderHero';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { PlayerDossierDrawer } from './components/PlayerDossierDrawer';
 import { RankingsTable } from './components/RankingsTable';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdateNotifierBanner } from './components/UpdateNotifierBanner';
-import { WatchlistView } from './components/WatchlistView';
+
+const HeadToHeadView = lazy(() =>
+  import('./components/HeadToHeadView').then((m) => ({ default: m.HeadToHeadView })),
+);
+const WatchlistView = lazy(() =>
+  import('./components/WatchlistView').then((m) => ({ default: m.WatchlistView })),
+);
+const PlayerDossierDrawer = lazy(() =>
+  import('./components/PlayerDossierDrawer').then((m) => ({ default: m.PlayerDossierDrawer })),
+);
 import { DISCIPLINES } from './types/rankings';
 import type {
   CurrentWeekResponse,
@@ -30,6 +37,7 @@ import {
 } from '../bwfExtranet';
 import {
   apiFetch,
+  invalidateApiCache,
   isCapacitorNativeContext,
   isChromeExtensionContext,
 } from './utils/apiFetch';
@@ -120,9 +128,38 @@ export default function App() {
   }, [pageSize]);
 
   const [extranetSyncVersion, setExtranetSyncVersion] = useState(0);
+  const syncRefreshTimerRef = useRef<number | null>(null);
+  const scheduleSyncRefresh = useCallback((immediate = false) => {
+    invalidateApiCache('/api/rankings');
+    if (immediate) {
+      if (syncRefreshTimerRef.current !== null) {
+        window.clearTimeout(syncRefreshTimerRef.current);
+        syncRefreshTimerRef.current = null;
+      }
+      setExtranetSyncVersion((v) => v + 1);
+      return;
+    }
+    if (syncRefreshTimerRef.current !== null) return;
+    syncRefreshTimerRef.current = window.setTimeout(() => {
+      syncRefreshTimerRef.current = null;
+      invalidateApiCache('/api/rankings');
+      setExtranetSyncVersion((v) => v + 1);
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (syncRefreshTimerRef.current !== null) {
+        window.clearTimeout(syncRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
   const extranetSyncInFlightRef = useRef<Promise<boolean> | null>(null);
   const extranetRankingsSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
   const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
+  const activeDisciplineRef = useRef<DisciplineCode>(activeDiscipline);
+  activeDisciplineRef.current = activeDiscipline;
   const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
   const syncedBreakdownKeysRef = useRef<Set<string>>(new Set());
   const inFlightBreakdownKeysRef = useRef<Set<string>>(new Set());
@@ -180,6 +217,10 @@ export default function App() {
         const key = `${discipline}:${entry.name.toLowerCase()}:${code}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
+        if (!options.force && entry.hasExactBreakdown) {
+          syncedBreakdownKeysRef.current.add(key);
+          continue;
+        }
         if (!options.force && syncedBreakdownKeysRef.current.has(key)) continue;
         if (inFlightBreakdownKeysRef.current.has(key)) continue;
         const rawRow = getCachedExtranetPlayerData(discipline, entry.name, entry.countryCode);
@@ -217,7 +258,7 @@ export default function App() {
           if (syncRes.ok) {
             anySynced = true;
             if (options.notifyOnChunk !== false) {
-              setExtranetSyncVersion((v) => v + 1);
+              scheduleSyncRefresh(false);
             }
           }
         } catch {
@@ -280,9 +321,12 @@ export default function App() {
       }
 
       await flushChunk();
+      if (anySynced && options.notifyOnChunk !== false) {
+        scheduleSyncRefresh(true);
+      }
       return anySynced;
     },
-    [],
+    [scheduleSyncRefresh],
   );
 
   const syncActiveExtranetBreakdowns = useCallback(
@@ -303,7 +347,8 @@ export default function App() {
       const task = (async () => {
         try {
           const firstRes = await apiFetch(
-            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=1&pageSize=100`,
+            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeTop=false&page=1&pageSize=100`,
+            { cache: 'no-store' },
           );
           if (!firstRes.ok) return false;
           const firstData = (await firstRes.json()) as RankingsResponse;
@@ -316,7 +361,8 @@ export default function App() {
               Array.from({ length: totalPages - 1 }, (_, idx) => idx + 2).map(async (p) => {
                 try {
                   const res = await apiFetch(
-                    `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&page=${p}&pageSize=100`,
+                    `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeTop=false&page=${p}&pageSize=100`,
+                    { cache: 'no-store' },
                   );
                   if (!res.ok) return [];
                   const data = (await res.json()) as RankingsResponse;
@@ -355,7 +401,7 @@ export default function App() {
   const syncClientExtranetRankings = useCallback(
     async (
       discipline: DisciplineCode,
-      options: { force?: boolean } = {},
+      options: { force?: boolean; skipStage2?: boolean } = {},
     ): Promise<boolean> => {
       if (isCapacitorNativeContext() || isChromeExtensionContext()) {
         return false;
@@ -387,12 +433,18 @@ export default function App() {
 
           // Stage 2: Progressively load remaining official BWF Extranet pages (ranks 501-2500+)
           // in background chunks so lower-ranked climbers gaining points this week are re-ranked accurately.
-          if (payload.nextPage && payload.lastPage && payload.nextPage <= payload.lastPage) {
+          if (
+            !options.skipStage2 &&
+            payload.nextPage &&
+            payload.lastPage &&
+            payload.nextPage <= payload.lastPage
+          ) {
             const initialNextPage = payload.nextPage;
             const knownPageKey = payload.pageKey;
             void (async () => {
               let cursorPage: number | null = initialNextPage;
               let safetyChunks = 0;
+              let mergedAny = false;
               while (cursorPage !== null && safetyChunks < 4) {
                 safetyChunks += 1;
                 try {
@@ -408,13 +460,17 @@ export default function App() {
                     body: JSON.stringify({ ...chunk, mode: 'merge' }),
                   });
                   if (mergeRes.ok) {
-                    setExtranetSyncVersion((v) => v + 1);
-                    void syncActiveExtranetBreakdowns(discipline);
+                    mergedAny = true;
+                    scheduleSyncRefresh(false);
                   }
                   cursorPage = chunk.nextPage ?? null;
                 } catch {
                   break;
                 }
+              }
+              if (mergedAny) {
+                scheduleSyncRefresh(true);
+                void syncActiveExtranetBreakdowns(discipline);
               }
             })();
           }
@@ -429,64 +485,61 @@ export default function App() {
       extranetRankingsSyncInFlightRef.current.set(discipline, task);
       return task;
     },
-    [syncActiveExtranetBreakdowns],
+    [scheduleSyncRefresh, syncActiveExtranetBreakdowns],
   );
 
-  const fetchCurrentWeekTournaments = useCallback(async (forceRefresh = false) => {
-    setWeekLoading(true);
-    try {
-      const res = await apiFetch(
-        `/api/tournaments/current-week${forceRefresh ? '?refresh=true' : ''}`,
-      );
-      if (res.ok) {
-        const data = (await res.json()) as CurrentWeekResponse;
-        setCurrentWeekData(data);
+  const fetchCurrentWeekTournaments = useCallback(
+    async (forceRefresh = false): Promise<CurrentWeekResponse | null> => {
+      setWeekLoading(true);
+      try {
+        const res = await apiFetch(
+          `/api/tournaments/current-week${forceRefresh ? '?refresh=true' : ''}`,
+          forceRefresh ? { cache: 'no-store' } : undefined,
+        );
+        if (res.ok) {
+          const data = (await res.json()) as CurrentWeekResponse;
+          setCurrentWeekData(data);
+          return data;
+        }
+      } catch {
+        // Non-fatal; rankings table still renders cleanly
+      } finally {
+        setWeekLoading(false);
       }
-    } catch {
-      // Non-fatal; rankings table still renders cleanly
-    } finally {
-      setWeekLoading(false);
-    }
-  }, []);
+      return null;
+    },
+    [],
+  );
 
+  // Fetch current-week tournaments once on mount; only push browser->server Extranet live
+  // results when the Cloud Run instance does not already hold fresh Extranet tournament data.
   useEffect(() => {
     let cancelled = false;
-    fetchCurrentWeekTournaments(false);
-    // Pull live official BWF Extranet results directly from the browser (reflected CORS Origin)
-    // and push them into the live engine, then refresh the week strip & live rankings table.
-    void syncClientExtranet().then(async (synced) => {
+    void fetchCurrentWeekTournaments(false).then(async (weekData) => {
+      if (cancelled) return;
+      if (weekData?.extranetSyncStatus?.fresh) {
+        return;
+      }
+      const synced = await syncClientExtranet();
       if (synced && !cancelled) {
-        fetchCurrentWeekTournaments(false);
-        setExtranetSyncVersion((v) => v + 1);
-        const bdSynced = await syncActiveExtranetBreakdowns(activeDiscipline);
+        invalidateApiCache('/api/tournaments/current-week');
+        await fetchCurrentWeekTournaments(false);
+        scheduleSyncRefresh(true);
+        const bdSynced = await syncActiveExtranetBreakdowns(activeDisciplineRef.current);
         if (bdSynced && !cancelled) {
-          setExtranetSyncVersion((v) => v + 1);
+          scheduleSyncRefresh(true);
         }
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeDiscipline, fetchCurrentWeekTournaments, syncClientExtranet, syncActiveExtranetBreakdowns]);
-
-  // Sync full official BWF Extranet world rankings (Top 500+) and exact 52-week breakdowns for active players
-  useEffect(() => {
-    let cancelled = false;
-    void syncClientExtranetRankings(activeDiscipline).then(async (synced) => {
-      if (synced && !cancelled) {
-        setExtranetSyncVersion((v) => v + 1);
-      }
-      if (!cancelled) {
-        const bdSynced = await syncActiveExtranetBreakdowns(activeDiscipline);
-        if (bdSynced && !cancelled) {
-          setExtranetSyncVersion((v) => v + 1);
-        }
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeDiscipline, syncClientExtranetRankings, syncActiveExtranetBreakdowns]);
+  }, [
+    fetchCurrentWeekTournaments,
+    scheduleSyncRefresh,
+    syncClientExtranet,
+    syncActiveExtranetBreakdowns,
+  ]);
 
   const fetchRankings = useCallback(
     async (
@@ -548,6 +601,34 @@ export default function App() {
         const typedPayload = payload as unknown as RankingsResponse;
         setCurrentData(typedPayload);
 
+        // Server-freshness gated Extranet rankings & breakdowns sync:
+        // Only push official BWF Extranet rankings from the browser when the Cloud Run instance
+        // does not already have fresh cached rankings for this discipline.
+        if (
+          paramsObj.mode !== 'race' &&
+          !isCapacitorNativeContext() &&
+          !isChromeExtensionContext()
+        ) {
+          const syncStatus = typedPayload.extranetSyncStatus;
+          if (syncStatus && !syncStatus.rankingsFresh) {
+            void syncClientExtranetRankings(paramsObj.discipline, {
+              skipStage2: syncStatus.rankingsComplete,
+            }).then(async (synced) => {
+              if (synced && !controller.signal.aborted) {
+                scheduleSyncRefresh(true);
+              }
+              if (paramsObj.mode === 'live' && !controller.signal.aborted) {
+                const bdSynced = await syncActiveExtranetBreakdowns(paramsObj.discipline);
+                if (bdSynced && !controller.signal.aborted) {
+                  scheduleSyncRefresh(true);
+                }
+              }
+            });
+          } else if (syncStatus?.rankingsFresh) {
+            syncedRankingDisciplinesRef.current.set(paramsObj.discipline, Date.now());
+          }
+        }
+
         // If a player search returned 0 local matches (e.g. ranked beyond Top 500), query BWF Extranet
         // directly using searchKey and merge those official entries into the server cache.
         if (
@@ -583,7 +664,7 @@ export default function App() {
                   signal: controller.signal,
                 });
                 if (syncRes.ok && !controller.signal.aborted) {
-                  setExtranetSyncVersion((v) => v + 1);
+                  scheduleSyncRefresh(true);
                 }
               })
               .catch(() => {
@@ -604,14 +685,16 @@ export default function App() {
         ) {
           const isTargetedSearch =
             paramsObj.search.length >= 2 && typedPayload.entries.length <= 25;
-          const visibleCandidates = isTargetedSearch
-            ? typedPayload.entries.slice(0, 15)
-            : typedPayload.entries.filter(
-                (entry) =>
-                  (entry.earnedThisWeek ?? 0) > 0 ||
-                  (entry.expiringPoints ?? 0) > 0 ||
-                  Boolean(entry.liveActivity),
-              );
+          const visibleCandidates = (
+            isTargetedSearch
+              ? typedPayload.entries.slice(0, 15)
+              : typedPayload.entries.filter(
+                  (entry) =>
+                    (entry.earnedThisWeek ?? 0) > 0 ||
+                    (entry.expiringPoints ?? 0) > 0 ||
+                    Boolean(entry.liveActivity),
+                )
+          ).filter((entry) => !entry.hasExactBreakdown);
           if (visibleCandidates.length > 0) {
             void syncExtranetBreakdownsForEntries(paramsObj.discipline, visibleCandidates, {
               allowSearchLookup: isTargetedSearch,
@@ -652,7 +735,12 @@ export default function App() {
         }
       }
     },
-    [syncExtranetBreakdownsForEntries],
+    [
+      scheduleSyncRefresh,
+      syncActiveExtranetBreakdowns,
+      syncClientExtranetRankings,
+      syncExtranetBreakdownsForEntries,
+    ],
   );
 
   useEffect(() => {
@@ -828,16 +916,18 @@ export default function App() {
   }, []);
 
   const handleBreakdownSynced = useCallback(() => {
-    setExtranetSyncVersion((v) => v + 1);
-  }, []);
+    scheduleSyncRefresh(true);
+  }, [scheduleSyncRefresh]);
 
   const handleRefresh = useCallback(() => {
     void (async () => {
+      invalidateApiCache();
       await Promise.all([
         syncClientExtranet(),
         syncClientExtranetRankings(activeDiscipline, { force: true }),
       ]);
       await syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
+      invalidateApiCache();
       fetchCurrentWeekTournaments(true);
       fetchRankings({
         discipline: activeDiscipline,
@@ -1070,33 +1160,49 @@ export default function App() {
           )}
 
           {activeView === 'compare' && (
-            <HeadToHeadView
-              discipline={activeDiscipline}
-              entries={combinedEntries}
-              selectedIds={currentCompareIds}
-              onChangeSelectedIds={(ids) =>
-                setCompareIdsByDiscipline((prev) => ({
-                  ...prev,
-                  [activeDiscipline]: ids,
-                }))
+            <Suspense
+              fallback={
+                <div className="court-panel rounded-xl p-8 text-center text-body text-[var(--text-muted)]">
+                  Loading comparison...
+                </div>
               }
-              onChangeDiscipline={handleSelectDiscipline}
-            />
+            >
+              <HeadToHeadView
+                discipline={activeDiscipline}
+                entries={combinedEntries}
+                selectedIds={currentCompareIds}
+                onChangeSelectedIds={(ids) =>
+                  setCompareIdsByDiscipline((prev) => ({
+                    ...prev,
+                    [activeDiscipline]: ids,
+                  }))
+                }
+                onChangeDiscipline={handleSelectDiscipline}
+              />
+            </Suspense>
           )}
 
           {activeView === 'watchlist' && (
-            <WatchlistView
-              items={watchlist}
-              isMobile={isMobile}
-              onRemoveItem={(id) =>
-                setWatchlist((prev) => prev.filter((item) => item.id !== id))
+            <Suspense
+              fallback={
+                <div className="court-panel rounded-xl p-8 text-center text-body text-[var(--text-muted)]">
+                  Loading watchlist...
+                </div>
               }
-              onJumpToDiscipline={(disc) => {
-                handleSelectDiscipline(disc);
-                setActiveView('rankings');
-              }}
-              onBrowseRankings={() => setActiveView('rankings')}
-            />
+            >
+              <WatchlistView
+                items={watchlist}
+                isMobile={isMobile}
+                onRemoveItem={(id) =>
+                  setWatchlist((prev) => prev.filter((item) => item.id !== id))
+                }
+                onJumpToDiscipline={(disc) => {
+                  handleSelectDiscipline(disc);
+                  setActiveView('rankings');
+                }}
+                onBrowseRankings={() => setActiveView('rankings')}
+              />
+            </Suspense>
           )}
         </main>
 
@@ -1132,18 +1238,22 @@ export default function App() {
         />
       )}
 
-      <PlayerDossierDrawer
-        entry={selectedPlayer}
-        discipline={activeDiscipline}
-        allEntries={combinedEntries}
-        isWatched={selectedPlayer ? watchlistIds.has(selectedPlayer.id) : false}
-        isMobile={isMobile}
-        onClose={handleCloseDossier}
-        onToggleWatchlist={handleToggleWatchlist}
-        onCompareWithPlayer={handleCompareFromDossier}
-        onSelectRival={handleSelectRivalFromDossier}
-        onBreakdownSynced={handleBreakdownSynced}
-      />
+      {selectedPlayer && (
+        <Suspense fallback={null}>
+          <PlayerDossierDrawer
+            entry={selectedPlayer}
+            discipline={activeDiscipline}
+            allEntries={combinedEntries}
+            isWatched={watchlistIds.has(selectedPlayer.id)}
+            isMobile={isMobile}
+            onClose={handleCloseDossier}
+            onToggleWatchlist={handleToggleWatchlist}
+            onCompareWithPlayer={handleCompareFromDossier}
+            onSelectRival={handleSelectRivalFromDossier}
+            onBreakdownSynced={handleBreakdownSynced}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

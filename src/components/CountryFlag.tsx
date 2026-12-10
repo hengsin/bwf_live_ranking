@@ -1,3 +1,4 @@
+import { memo, useState } from 'react';
 import { Globe } from 'lucide-react';
 import { getCountryDisplayName, getCountryFlagCode } from '../utils/countries';
 
@@ -9,10 +10,10 @@ interface CountryFlagProps {
   className?: string;
 }
 
-const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
-  xs: 'text-[12px]',
-  sm: 'text-[14px]',
-  md: 'text-[16px]',
+const FLAG_DIMENSIONS: Record<'xs' | 'sm' | 'md', { w: number; h: number }> = {
+  xs: { w: 16, h: 12 },
+  sm: { w: 19, h: 14 },
+  md: { w: 21, h: 16 },
 };
 
 const SVG_SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
@@ -116,7 +117,7 @@ function ChineseTaipeiOlympicFlag({
   );
 }
 
-export function CountryFlag({
+export const CountryFlag = memo(function CountryFlag({
   code,
   name,
   size = 'sm',
@@ -125,6 +126,7 @@ export function CountryFlag({
 }: CountryFlagProps) {
   const iso = getCountryFlagCode(code, name);
   const label = getCountryDisplayName(code, name);
+  const [imgError, setImgError] = useState(false);
 
   if (iso === 'tpe') {
     return (
@@ -137,7 +139,7 @@ export function CountryFlag({
     );
   }
 
-  if (!iso) {
+  if (!iso || imgError) {
     return (
       <Globe
         aria-hidden="true"
@@ -148,14 +150,23 @@ export function CountryFlag({
     );
   }
 
+  const dims = FLAG_DIMENSIONS[size];
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+
   return (
-    <span
-      role="img"
-      aria-label={`${label} flag`}
+    <img
+      src={`${normalizedBase}flags/4x3/${iso}.svg`}
+      alt={`${label} flag`}
       title={label}
-      className={`fi fi-${iso} ${SIZE_CLASSES[size]} inline-block shrink-0 rounded-[2px] ${
+      width={dims.w}
+      height={dims.h}
+      loading="lazy"
+      decoding="async"
+      onError={() => setImgError(true)}
+      className={`${SVG_SIZE_CLASSES[size]} inline-block shrink-0 rounded-[2px] object-cover ${
         onDark ? 'ring-1 ring-white/25' : 'ring-1 ring-slate-900/10 dark:ring-white/20'
       } ${className}`.trim()}
     />
   );
-}
+});

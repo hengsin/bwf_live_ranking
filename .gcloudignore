@@ -1,0 +1,27 @@
+# Exclude non-web platform artifacts, local build outputs, and signing keys from Cloud Run Buildpacks uploads
+.git/
+.gitignore
+node_modules/
+release/
+android/
+desktop/
+dist-desktop/
+dist-extension/
+extension/
+scripts/
+electron-builder.yml
+capacitor.config.ts
+vite.extension.config.ts
+my-release-key.jks
+signapk.sh
+*.apk
+*.aab
+*.AppImage
+*.exe
+*.dmg
+*.zip
+*.tar.gz
+*.blockmap
+.env
+.env.*
+!.env.example

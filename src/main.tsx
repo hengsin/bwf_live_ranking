@@ -1,5 +1,4 @@
 import {createRoot} from 'react-dom/client';
-import 'flag-icons/css/flag-icons.min.css';
 import App from './App.tsx';
 import { I18nProvider } from './lib/i18n.tsx';
 import './index.css';

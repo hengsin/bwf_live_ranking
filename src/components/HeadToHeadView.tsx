@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeftRight, ExternalLink, RefreshCw } from 'lucide-react';
-import shuttleDetailImg from '../assets/images/bwf_shuttle_detail_1795925425321.jpg';
+import shuttleDetailImg from '../assets/images/bwf_shuttle_detail_1795925425321.webp';
 import { DISCIPLINES } from '../types/rankings';
 import type {
   DisciplineCode,
@@ -105,6 +105,8 @@ export function HeadToHeadView({
           <img
             src={shuttleDetailImg}
             alt={t('h2h.shuttleAlt')}
+            loading="lazy"
+            decoding="async"
             onError={() => setImageFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
           />

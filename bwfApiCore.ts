@@ -12,6 +12,7 @@ import {
   fetchBadonavi,
   fetchPlayersTenthBestFloors,
   fetchSinglePlayerFloorWithBreakdown,
+  getExtranetLiveSyncStatus,
   getExtranetPlayerFloor,
   ingestExtranetPlayerBreakdown,
   ingestExtranetSyncPayload,
@@ -297,7 +298,8 @@ interface CacheRecord<T> {
 }
 
 const RANKINGS_TTL_MS = 15 * 60 * 1000;
-const DETAIL_TTL_MS = 30 * 60 * 1000;
+const WORLD_STATIC_TTL_MS = 45 * 60 * 1000;
+const DETAIL_TTL_MS = 60 * 60 * 1000;
 const BUCKET_SIZE = 50;
 const SEARCH_SCAN_BUCKETS = 5; // Top 250 for instant search / country / custom sort
 
@@ -462,7 +464,7 @@ export function ingestExtranetRankingsPayload(
   }
 
   extranetRankingsCache.set(discipline, {
-    expiresAt: Date.now() + RANKINGS_TTL_MS,
+    expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
     data: {
       discipline: discipline as ExtranetDisciplineCode,
       totalCount: finalTotal,
@@ -518,7 +520,7 @@ async function loadExtranetRankings(
           setOfficialRankingsAsOfDate(payload.asOfDate);
         }
         extranetRankingsCache.set(discipline, {
-          expiresAt: Date.now() + RANKINGS_TTL_MS,
+          expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
           data: payload,
         });
         return payload;
@@ -1308,7 +1310,7 @@ async function loadBadmintonPeopleRankings(
     const html = await res.text();
     const parsed = parseBadmintonPeopleWorldRankings(html);
     badmintonPeopleCache = {
-      expiresAt: Date.now() + RANKINGS_TTL_MS,
+      expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
       data: parsed,
     };
     return parsed;
@@ -1650,7 +1652,7 @@ async function loadWikiWorldMeta(forceRefresh = false): Promise<Record<string, W
       const section = sliceHeadingSection(slice, `=== ${WIKI_SECTION_HEADERS[code]} ===`, /\n=={1,3}\s/);
       out[code] = parseWikiWorldSection(section, code);
     }
-    wikiWorldMetaCache = { expiresAt: Date.now() + RANKINGS_TTL_MS, data: out };
+    wikiWorldMetaCache = { expiresAt: Date.now() + WORLD_STATIC_TTL_MS, data: out };
     return out;
   })()
     .catch(() => ({}))
@@ -1678,7 +1680,7 @@ async function loadRaceSnapshot(forceRefresh = false): Promise<Record<string, Ra
       const section = sliceHeadingSection(slice, `==== ${WIKI_SECTION_HEADERS[code]} ====`, /\n=={1,4}\s/);
       out[code] = parseRaceSection(section, code);
     }
-    raceSnapshotCache = { expiresAt: Date.now() + RANKINGS_TTL_MS, data: out };
+    raceSnapshotCache = { expiresAt: Date.now() + WORLD_STATIC_TTL_MS, data: out };
     return out;
   })()
     .catch(() => ({}))
@@ -2241,6 +2243,7 @@ export function handleCurrentWeekTournaments(
         dataSourceNote: dataset.dataSourceNote,
         pointsTable: Object.values(BWF_V6_POINTS_TABLE),
         fetchedAt: dataset.fetchedAt,
+        extranetSyncStatus: getExtranetLiveSyncStatus(),
       });
     } catch (err) {
       const message =
@@ -2742,6 +2745,17 @@ export function handleRankings(
         }
 
         const availableCountries = buildCountryFacets(rerankedPool);
+        const includeTopEntries = req.query.includeTop !== 'false';
+        const extranetCachedRec = extranetRankingsCache.get(discipline);
+        const livePageEntries = pageEntries.map((entry) => ({
+          ...entry,
+          hasExactBreakdown:
+            getExtranetPlayerFloor(
+              discipline as LiveDisciplineCode,
+              entry.name,
+              entry.countryCode,
+            ) !== null,
+        }));
 
         res.json({
           discipline,
@@ -2755,10 +2769,16 @@ export function handleRankings(
           totalCount,
           totalPages,
           searchScopeCount,
-          entries: pageEntries,
+          entries: livePageEntries,
           summary,
           availableCountries,
-          topEntries: top50,
+          topEntries: includeTopEntries ? top50 : [],
+          extranetSyncStatus: {
+            rankingsFresh: Boolean(extranetCachedRec && extranetCachedRec.expiresAt > Date.now()),
+            rankingsCount: extranetEntries.length,
+            rankingsComplete: extranetComplete,
+            rankingsExpiresAt: extranetCachedRec?.expiresAt ?? null,
+          },
           liveMeta: {
             weekStart: liveWeek.liveWindow.weekStart,
             weekEnd: liveWeek.liveWindow.weekEnd,
@@ -3064,6 +3084,8 @@ export function handleRankings(
 
       const top50Summary = primaryTopList.slice(0, 50);
       const summary = buildSummary(top50Summary, totalCount);
+      const includeTopWorld = req.query.includeTop !== 'false';
+      const worldExtranetCachedRec = extranetRankingsCache.get(discipline);
 
       res.json({
         discipline,
@@ -3081,7 +3103,15 @@ export function handleRankings(
         entries: pageEntries,
         summary,
         availableCountries,
-        topEntries: top50Summary,
+        topEntries: includeTopWorld ? top50Summary : [],
+        extranetSyncStatus: {
+          rankingsFresh: Boolean(
+            worldExtranetCachedRec && worldExtranetCachedRec.expiresAt > Date.now(),
+          ),
+          rankingsCount: extranetEntries.length,
+          rankingsComplete: extranetCompleteWorld,
+          rankingsExpiresAt: worldExtranetCachedRec?.expiresAt ?? null,
+        },
         sources: [
           {
             title: 'BWF Official World Rankings',
