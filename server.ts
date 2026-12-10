@@ -109,6 +109,9 @@ function compressionMiddleware(req: Request, res: Response, next: NextFunction):
     res.setHeader('Content-Encoding', encoding);
     res.vary('Accept-Encoding');
 
+    let waitingForSocketDrain = false;
+    let compressorPausedSource = false;
+
     compressor =
       encoding === 'br'
         ? zlib.createBrotliCompress({
@@ -119,7 +122,22 @@ function compressionMiddleware(req: Request, res: Response, next: NextFunction):
         : zlib.createGzip({ level: 6 });
 
     compressor.on('data', (chunk: Buffer) => {
-      origWrite(chunk);
+      if (origWrite(chunk) === false) {
+        waitingForSocketDrain = true;
+        compressor?.pause();
+        res.once('drain', () => {
+          waitingForSocketDrain = false;
+          compressor?.resume();
+        });
+      }
+    });
+    compressor.on('drain', () => {
+      if (compressorPausedSource) {
+        compressorPausedSource = false;
+        if (!waitingForSocketDrain) {
+          res.emit('drain');
+        }
+      }
     });
     compressor.on('end', () => {
       origEnd();
@@ -127,6 +145,21 @@ function compressionMiddleware(req: Request, res: Response, next: NextFunction):
     compressor.on('error', () => {
       origEnd();
     });
+    res.on('close', () => {
+      if (compressor && !compressor.destroyed) {
+        compressor.destroy();
+      }
+    });
+
+    // Track when compressor.write returns false so we forward 'drain' back to piped streams
+    const origCompressorWrite = compressor.write.bind(compressor);
+    compressor.write = ((...writeArgs: unknown[]) => {
+      const ok = (origCompressorWrite as (...a: unknown[]) => boolean)(...writeArgs);
+      if (!ok) {
+        compressorPausedSource = true;
+      }
+      return ok;
+    }) as typeof compressor.write;
   };
 
   res.writeHead = ((statusCode: number, ...args: unknown[]) => {
