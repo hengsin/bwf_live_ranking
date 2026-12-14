@@ -5191,23 +5191,29 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
     const { expiringByDiscipline: pendingExpiringByDisc, prevYearActiveByDiscipline } = prevYearWindow;
     const extranetTournaments = extranetData?.tournaments ?? [];
 
-    const progressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
+    const pendingProgressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
       MS: [],
       WS: [],
       MD: [],
       WD: [],
       XD: [],
     };
-    const completedProgressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
+    const calendarProgressByDiscipline: Record<DisciplineCode, PlayerTournamentProgress[]> = {
       MS: [],
       WS: [],
       MD: [],
       WD: [],
       XD: [],
     };
-    const ongoingTournaments: CurrentWeekTournament[] = [];
-    const completedTournaments: CurrentWeekTournament[] = [];
-    let ongoingMatchesProcessed = 0;
+    const emptyProgressByDiscipline = (): Record<DisciplineCode, PlayerTournamentProgress[]> => ({
+      MS: [],
+      WS: [],
+      MD: [],
+      WD: [],
+      XD: [],
+    });
+    const pendingWeekTournaments: CurrentWeekTournament[] = [];
+    const calendarOnlyTournaments: CurrentWeekTournament[] = [];
     let totalMatchesProcessed = 0;
 
     // Unified live match sync: merge official BWF Extranet, BadmintonPeople, Wikipedia, and Badonavi
@@ -5387,7 +5393,14 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
         if (tournamentObj.status !== 'Completed' && extranetHasDay1Schedule === false) {
           tournamentObj.status = 'Upcoming';
-          ongoingTournaments.push(tournamentObj);
+          if (
+            !hasCalendarAhead ||
+            datesOverlap(tournamentObj.startDate, tournamentObj.endDate, window.weekStart, window.weekEnd)
+          ) {
+            pendingWeekTournaments.push(tournamentObj);
+          } else {
+            calendarOnlyTournaments.push(tournamentObj);
+          }
           continue;
         }
 
@@ -5446,7 +5459,14 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           );
           if (!hasNonWikiMatches && !hasWikiCompletedOrDatedSchedule) {
             tournamentObj.status = 'Upcoming';
-            ongoingTournaments.push(tournamentObj);
+            if (
+              !hasCalendarAhead ||
+              datesOverlap(tournamentObj.startDate, tournamentObj.endDate, window.weekStart, window.weekEnd)
+            ) {
+              pendingWeekTournaments.push(tournamentObj);
+            } else {
+              calendarOnlyTournaments.push(tournamentObj);
+            }
             continue;
           }
         }
@@ -5602,29 +5622,52 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           tournamentObj.status = 'Completed';
         }
 
-        if (tournamentObj.status === 'Completed') {
-          completedTournaments.push(tournamentObj);
+        // Keep ALL unpublished pending-week tournaments (including those whose finals just completed
+        // on Saturday/Sunday before Tuesday's BWF official ranking publication) in Live projection
+        // rather than prematurely folding them into Official Points.
+        const belongsToPendingWeek =
+          !hasCalendarAhead ||
+          datesOverlap(tournamentObj.startDate, tournamentObj.endDate, window.weekStart, window.weekEnd);
+        if (belongsToPendingWeek) {
+          pendingWeekTournaments.push(tournamentObj);
           for (const { disc, list } of perDiscProgress) {
-            completedProgressByDiscipline[disc].push(...list);
+            pendingProgressByDiscipline[disc].push(...list);
           }
         } else {
-          ongoingTournaments.push(tournamentObj);
-          ongoingMatchesProcessed += tournamentObj.matchCount;
+          calendarOnlyTournaments.push(tournamentObj);
           for (const { disc, list } of perDiscProgress) {
-            progressByDiscipline[disc].push(...list);
+            calendarProgressByDiscipline[disc].push(...list);
           }
         }
       }
     }
 
     // Sort tournaments by highest BWF grade (Winner points descending)
-    ongoingTournaments.sort((a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name));
-    completedTournaments.sort(
+    pendingWeekTournaments.sort(
+      (a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name),
+    );
+    calendarOnlyTournaments.sort(
       (a, b) => b.winnerPoints - a.winnerPoints || a.name.localeCompare(b.name),
     );
 
-    // Partition 52-week expiring results between completed tournaments (folded into Official baseline)
-    // and ongoing tournaments (projected in Live mode).
+    // Stay on the pending ranking week (window) whenever it has unpublished tournaments awaiting
+    // Tuesday's BWF official publication; only advance early to calendarWindow if the pending week
+    // had zero BWF tournaments at all.
+    const useCalendarAheadFallback =
+      hasCalendarAhead &&
+      pendingWeekTournaments.length === 0 &&
+      calendarOnlyTournaments.length > 0;
+
+    const liveWindow = useCalendarAheadFallback ? calendarWindow : window;
+    const displayTournaments = useCalendarAheadFallback
+      ? calendarOnlyTournaments
+      : pendingWeekTournaments;
+    const progressByDiscipline = useCalendarAheadFallback
+      ? calendarProgressByDiscipline
+      : pendingProgressByDiscipline;
+
+    const completedTournaments: CurrentWeekTournament[] = [];
+    const completedProgressByDiscipline = emptyProgressByDiscipline();
     const completedExpiringByDiscipline: Record<DisciplineCode, ExpiringResult[]> = {
       MS: [],
       WS: [],
@@ -5640,38 +5683,17 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       XD: [],
     };
 
-    if (hasCalendarAhead) {
-      for (const disc of VALID_DISCIPLINES) {
-        completedExpiringByDiscipline[disc] = [...(pendingExpiringByDisc[disc] ?? [])];
-        expiringByDiscipline[disc] = [
-          ...(prevYearCalendarWindow?.expiringByDiscipline[disc] ?? []),
-        ];
-      }
-    } else if (ongoingTournaments.length === 0 && completedTournaments.length > 0) {
-      // End-of-week (e.g. Sunday night after all finals finished): fold entire week's expiry with completed tournaments
-      for (const disc of VALID_DISCIPLINES) {
-        completedExpiringByDiscipline[disc] = [...(pendingExpiringByDisc[disc] ?? [])];
-      }
-    } else {
-      for (const disc of VALID_DISCIPLINES) {
-        for (const exp of pendingExpiringByDisc[disc] ?? []) {
-          const matchesCompleted = completedTournaments.some((ct) =>
-            sameTournamentName(ct.name, exp.tournamentName),
-          );
-          if (matchesCompleted) {
-            completedExpiringByDiscipline[disc].push(exp);
-          } else {
-            expiringByDiscipline[disc].push(exp);
-          }
-        }
-      }
+    for (const disc of VALID_DISCIPLINES) {
+      expiringByDiscipline[disc] = useCalendarAheadFallback
+        ? [...(prevYearCalendarWindow?.expiringByDiscipline[disc] ?? [])]
+        : [...(pendingExpiringByDisc[disc] ?? [])];
     }
 
     // BWF Clause 2.2: If an annual tournament (such as BWF World Tour Finals) is scheduled in an
     // earlier calendar week this year than last year (e.g. Week 50 in 2026 vs Week 51 in 2025),
     // promote its prior-year results from `prevYearActiveByDiscipline` into expiring results for
     // ALL participants (even those who did not qualify for this year's edition).
-    const activeLiveTournaments = ongoingTournaments.filter((t) => t.status !== 'Upcoming');
+    const activeLiveTournaments = displayTournaments.filter((t) => t.status !== 'Upcoming');
     const remainingPrevYearActive: Record<DisciplineCode, PlayerTournamentProgress[]> = {
       MS: [],
       WS: [],
@@ -5701,33 +5723,20 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
     };
 
     for (const disc of VALID_DISCIPLINES) {
-      const prevSources = [
-        ...(prevYearActiveByDiscipline[disc] ?? []),
-        ...(prevYearCalendarWindow?.prevYearActiveByDiscipline[disc] ?? []),
-      ];
+      const prevSources = useCalendarAheadFallback
+        ? [...(prevYearCalendarWindow?.prevYearActiveByDiscipline[disc] ?? [])]
+        : [...(prevYearActiveByDiscipline[disc] ?? [])];
       const seenPrevKeys = new Set<string>();
       for (const p of prevSources) {
         const dedupKey = `${p.normalizedKey}|${p.tournamentName.toLowerCase()}`;
         if (seenPrevKeys.has(dedupKey)) continue;
         seenPrevKeys.add(dedupKey);
 
-        const matchesCompleted = completedTournaments.some((ct) =>
-          sameTournamentName(ct.name, p.tournamentName),
-        );
         const matchesActiveLive = activeLiveTournaments.some((ot) =>
           sameTournamentName(ot.name, p.tournamentName),
         );
 
-        if (matchesCompleted) {
-          const alreadyExists = completedExpiringByDiscipline[disc].some(
-            (e) =>
-              e.normalizedKey === p.normalizedKey &&
-              sameTournamentName(e.tournamentName, p.tournamentName),
-          );
-          if (!alreadyExists && p.earnedPoints > 0) {
-            completedExpiringByDiscipline[disc].push(progressToExpiring(p));
-          }
-        } else if (matchesActiveLive) {
+        if (matchesActiveLive) {
           const alreadyExists = expiringByDiscipline[disc].some(
             (e) =>
               e.normalizedKey === p.normalizedKey &&
@@ -5744,35 +5753,20 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
     // Prevent double-expiry when an annual tournament shifted earlier this year than last year
     // (e.g. BWF World Tour Finals held in Week 50 in 2026 vs Week 51 in 2025): once its prior-year
-    // edition has already expired in the completed/preceding week, remove it from this week's live expiry list.
-    const earlierHeldThisYearNames: string[] = [
-      ...completedTournaments.map((ct) => ct.name),
-      ...wikiPriorWeek.events
-        .filter((ev) => !ongoingTournaments.some((ot) => sameTournamentName(ot.name, ev.name)))
-        .map((ev) => ev.name),
-    ];
+    // edition has already expired in the preceding week, remove it from this week's live expiry list.
+    const earlierHeldThisYearNames: string[] = wikiPriorWeek.events
+      .filter((ev) => !displayTournaments.some((ot) => sameTournamentName(ot.name, ev.name)))
+      .map((ev) => ev.name);
     for (const disc of VALID_DISCIPLINES) {
-      const compExpiringList = completedExpiringByDiscipline[disc];
       expiringByDiscipline[disc] = expiringByDiscipline[disc].filter((exp) => {
         if (earlierHeldThisYearNames.some((heldName) => sameTournamentName(heldName, exp.tournamentName))) {
-          return false;
-        }
-        if (
-          compExpiringList.some(
-            (ce) =>
-              ce.normalizedKey === exp.normalizedKey &&
-              sameTournamentName(ce.tournamentName, exp.tournamentName),
-          )
-        ) {
           return false;
         }
         return true;
       });
     }
 
-    const displayTournaments = ongoingTournaments;
-    const liveWindow =
-      hasCalendarAhead && ongoingTournaments.length > 0 ? calendarWindow : window;
+    const displayMatchesProcessed = displayTournaments.reduce((sum, t) => sum + t.matchCount, 0);
 
     const hasExtranetDirect = extranetTournaments.length > 0;
     const activeSpecMeta = getBwfSpecMeta(liveWindow.weekStart);
@@ -5785,7 +5779,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
     const dataset: LiveWeekDataset = {
       window,
       liveWindow,
-      completedWeekStart: window.weekStart,
+      completedWeekStart: liveWindow.weekStart,
       tournaments: displayTournaments,
       completedTournaments,
       progressByDiscipline,
@@ -5793,7 +5787,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       expiringByDiscipline,
       completedExpiringByDiscipline,
       prevYearActiveByDiscipline: remainingPrevYearActive,
-      totalMatchesProcessed: ongoingMatchesProcessed,
+      totalMatchesProcessed: displayMatchesProcessed,
       bwfDirectReachable: hasExtranetDirect || bwfDirect.reachable,
       dataSourceNote,
       fetchedAt: new Date().toISOString(),

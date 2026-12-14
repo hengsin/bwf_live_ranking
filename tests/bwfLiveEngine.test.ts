@@ -12,6 +12,7 @@ import {
   evaluateDisciplineProgress,
   getBwfPointsTableRows,
   getBwfSpecMeta,
+  getCurrentTournamentWeekWindow,
   getOlympicMedalPoints,
   getPointsForFinish,
   getWtfStagePoints,
@@ -1183,4 +1184,118 @@ describe('BWF Section 5.3.3.1 — Effective 1 January 2027 V1.0 rules & strict 2
     assert.equal(breakdown.livePoints, 101500);
   });
 });
+
+describe('Pre-Tuesday BWF Official vs Live Points separation', () => {
+  it('keeps the pending prior week active on Monday/Tuesday until BWF publishes the new official asOfDate', () => {
+    const monDec14 = new Date('2026-12-14T09:00:00Z');
+    const tueDec15BeforePublish = new Date('2026-12-15T06:00:00Z');
+    const tueDec15AfterPublish = new Date('2026-12-15T10:00:00Z');
+
+    // Before BWF publishes Dec 15 official rankings (still Dec 8): pending week stays Week 50 (Dec 7–13)
+    const wMon = getCurrentTournamentWeekWindow(monDec14, '2026-12-08');
+    assert.equal(wMon.weekStart, '2026-12-07');
+    assert.equal(wMon.weekEnd, '2026-12-13');
+    assert.equal(wMon.calendarWeekStart, '2026-12-14');
+
+    const wTueBefore = getCurrentTournamentWeekWindow(tueDec15BeforePublish, '2026-12-08');
+    assert.equal(wTueBefore.weekStart, '2026-12-07');
+    assert.equal(wTueBefore.weekEnd, '2026-12-13');
+
+    // Immediately once BWF publishes Dec 15 official rankings: active week advances to Week 51 (Dec 14–20)
+    const wTueAfter = getCurrentTournamentWeekWindow(tueDec15AfterPublish, '2026-12-15');
+    assert.equal(wTueAfter.weekStart, '2026-12-14');
+    assert.equal(wTueAfter.weekEnd, '2026-12-20');
+  });
+
+  it('preserves BWF published Official Points while projecting completed weekend finals into Live Points', () => {
+    const floorData = buildFloorResultFromExtranetBreakdown(114167, 10, [
+      { tournament: 'World Championships 2026', date: '2026-08-30', round: 'W', points: 14500, counted: true },
+      { tournament: 'Indonesia Open 2026', date: '2026-06-07', round: 'W', points: 13500, counted: true },
+      { tournament: 'China Open 2026', date: '2026-07-26', round: 'W', points: 13500, counted: true },
+      { tournament: 'All England 2026', date: '2026-03-15', round: 'W', points: 12000, counted: true },
+      { tournament: 'Malaysia Open 2026', date: '2026-01-11', round: 'W', points: 12000, counted: true },
+      { tournament: 'Japan Open 2026', date: '2026-07-19', round: 'W', points: 11000, counted: true },
+      { tournament: '2025 BWF World Tour Finals', date: '2025-12-21', round: 'SF', points: 10000, counted: true },
+      { tournament: 'Denmark Open 2026', date: '2026-10-18', round: 'RU', points: 9350, counted: true },
+      { tournament: 'French Open 2026', date: '2026-10-25', round: 'RU', points: 9350, counted: true },
+      { tournament: 'Singapore Open 2026', date: '2026-05-31', round: 'SF', points: 8967, counted: true },
+    ]);
+    assert.ok(floorData);
+
+    const wtf2026Champion: PlayerTournamentProgress = {
+      competitorName: 'Liu Sheng Shu / Tan Ning',
+      normalizedKey: 'liushengshutanning',
+      tokenKey: 'liu ning sheng shu tan',
+      countryName: 'CHN',
+      discipline: 'WD',
+      tournamentId: 'wtf-2026',
+      tournamentName: 'BWF World Tour Finals 2026',
+      gradeCode: 'G2L1',
+      gradeLabel: 'World Tour Finals',
+      roundLabel: 'Champion',
+      finishIndex: 0,
+      earnedPoints: 14000,
+      isStillInTournament: false,
+      nextRoundLabel: null,
+      nextMatchPoints: null,
+      maxTournamentPoints: 14000,
+      status: 'Champion',
+      matchesWon: 5,
+      matchesLost: 0,
+      resultUrl: 'https://example.com/wtf-2026',
+      bwfResultsUrl: 'https://example.com/wtf-2026',
+    };
+    const wtf2025Expiring: ExpiringResult = {
+      competitorName: 'Liu Shengshu / Tan Ning',
+      normalizedKey: 'liushengshutanning',
+      tokenKey: 'liu ning shengshu tan',
+      discipline: 'WD',
+      tournamentName: '2025 BWF World Tour Finals',
+      expiringPoints: 10000,
+      lastYearFinish: 'Defending Semifinalist',
+      resultUrl: 'https://example.com/wtf-2025',
+    };
+
+    const proj = computeLiveProjectionForEntry(
+      {
+        id: 'wd-liu-tan',
+        rank: 1,
+        name: 'Liu Sheng Shu / Tan Ning',
+        countryCode: 'CHN',
+        points: 114167,
+        tournamentsCount: 10,
+        exactTenthBest: floorData.tenthBestFloor,
+        exactEleventhBest: floorData.eleventhBestFloor,
+        floorData,
+        weekStart: '2026-12-07',
+        activeTournamentNames: ['BWF World Tour Finals 2026'],
+      },
+      [wtf2026Champion],
+      [wtf2025Expiring],
+    );
+
+    // Official Points MUST stay untouched at BWF's published figure; Live Points reflects the completed WTF win
+    assert.equal(proj.officialPoints, 114167);
+    assert.equal(proj.projectedPoints, 118167);
+    assert.equal(proj.projectedDelta, 4000);
+    assert.equal(proj.liveActivity?.status, 'Champion');
+
+    const breakdown = buildPlayerLivePointsBreakdown({
+      officialPoints: 114167,
+      tournamentsCount: 10,
+      floorData,
+      projection: proj,
+      matchedProgress: wtf2026Champion,
+      matchedExpiring: wtf2025Expiring,
+      weekDisplay: 'Mon, Dec 7 – Sun, Dec 13, 2026',
+      weekStart: '2026-12-07',
+      weekEnd: '2026-12-13',
+      activeTournamentNames: ['BWF World Tour Finals 2026'],
+    });
+    assert.equal(breakdown.officialPoints, 114167);
+    assert.equal(breakdown.livePoints, 118167);
+    assert.equal(breakdown.projectedDelta, 4000);
+  });
+});
+
 
