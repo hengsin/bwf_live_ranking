@@ -2,12 +2,21 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  BWF_2027_SPEC_VERSION,
+  BWF_V6_SPEC_VERSION,
   applyCompletedToFloorData,
   buildFloorResultFromExtranetBreakdown,
   buildPlayerLivePointsBreakdown,
+  classifyBwfGrade,
   computeLiveProjectionForEntry,
   evaluateDisciplineProgress,
+  getBwfPointsTableRows,
+  getBwfSpecMeta,
+  getOlympicMedalPoints,
+  getPointsForFinish,
+  getWtfStagePoints,
   inspectFloorExpiringForWeek,
+  isBwf2027RulesEffective,
   isPriorTournamentExpiringThisWeek,
   type CurrentWeekTournament,
   type ExpiringResult,
@@ -656,3 +665,522 @@ describe('Clause 5.1 (<10 events), partial solverPartition, and exact #10 replac
     assert.equal(proj.projectedPoints, 70290);
   });
 });
+
+describe('BWF Section 5.3.3.1 — Effective 1 January 2027 V1.0 rules & strict 2026 non-regression', () => {
+  it('enforces exact 2027-01-01 effective-date boundary with zero impact on 2026 dates or undated calls', () => {
+    assert.equal(isBwf2027RulesEffective(undefined), false);
+    assert.equal(isBwf2027RulesEffective(null), false);
+    assert.equal(isBwf2027RulesEffective(2026), false);
+    assert.equal(isBwf2027RulesEffective('2026-12-31'), false);
+    assert.equal(isBwf2027RulesEffective('Denmark Open 2026'), false);
+
+    assert.equal(isBwf2027RulesEffective(2027), true);
+    assert.equal(isBwf2027RulesEffective('2027-01-01'), true);
+    assert.equal(isBwf2027RulesEffective('Malaysia Open 2027'), true);
+
+    assert.equal(getBwfSpecMeta('2026-12-31').specVersion, BWF_V6_SPEC_VERSION);
+    assert.equal(getBwfSpecMeta('2026-12-31').is2027, false);
+    assert.equal(getBwfSpecMeta('2027-01-01').specVersion, BWF_2027_SPEC_VERSION);
+    assert.equal(getBwfSpecMeta('2027-01-01').is2027, true);
+
+    assert.equal(getBwfPointsTableRows('2026-12-31').length, 13);
+    assert.equal(getBwfPointsTableRows('2027-01-01').length, 15);
+  });
+
+  it('preserves 2026 V6.0 point table verbatim while applying exact 2027 V1.0 point table from 2027-01-01', () => {
+    // 2026 V6.0 checks (must remain 100% unchanged)
+    assert.equal(getPointsForFinish('G1', 0, '2026-08-23'), 14500);
+    assert.equal(getPointsForFinish('G1', 6, '2026-08-23'), 1450);
+    assert.equal(getPointsForFinish('G2L1', 0, '2026-12-13'), 14000);
+    assert.equal(getPointsForFinish('G2L2', 0, '2026-01-11'), 12000);
+    assert.equal(getPointsForFinish('G2L2_250K', 0, '2026-06-07'), 12700);
+    assert.equal(getPointsForFinish('G2L2_500K', 0, '2026-07-26'), 13500);
+    assert.equal(getPointsForFinish('G2L3', 0, '2026-10-25'), 11000);
+    assert.deepEqual(getWtfStagePoints('2026-12-13'), {
+      winner: 14000,
+      runnerUp: 12000,
+      semi: 10000,
+      group3rd: 8900,
+      group4th: 7800,
+    });
+    assert.deepEqual(getOlympicMedalPoints('2026-08-01'), {
+      gold: 14500,
+      silver: 12500,
+      bronze: 11500,
+      fourth: 10500,
+    });
+
+    // 2027 V1.0 checks (official Section 5.3.3.1 Effective 01 January 2027 V1.0)
+    assert.equal(getPointsForFinish('G1', 0, '2027-08-22'), 16500);
+    assert.equal(getPointsForFinish('G1', 1, '2027-08-22'), 14100);
+    assert.equal(getPointsForFinish('G1', 2, '2027-08-22'), 11600);
+    assert.equal(getPointsForFinish('G1', 3, '2027-08-22'), 9000);
+    assert.equal(getPointsForFinish('G1', 4, '2027-08-22'), 6600);
+    assert.equal(getPointsForFinish('G1', 5, '2027-08-22'), 4000);
+    assert.equal(getPointsForFinish('G1', 6, '2027-08-22'), 1650);
+    assert.equal(getPointsForFinish('G1', 10, '2027-08-22'), 85);
+
+    assert.equal(getPointsForFinish('G2L1', 0, '2027-12-12'), 16000);
+    assert.equal(getPointsForFinish('G2L1', 1, '2027-12-12'), 13600);
+    assert.equal(getPointsForFinish('G2L1', 2, '2027-12-12'), 11300);
+    assert.equal(getPointsForFinish('G2L1', 3, '2027-12-12'), 8800);
+
+    assert.equal(getPointsForFinish('G2L2_500K', 0, '2027-07-25'), 15000);
+    assert.equal(getPointsForFinish('G2L2_500K', 5, '2027-07-25'), 3700);
+    assert.equal(getPointsForFinish('G2L2_250K', 0, '2027-06-06'), 14200);
+    assert.equal(getPointsForFinish('G2L2_250K', 3, '2027-06-06'), 8000);
+    assert.equal(getPointsForFinish('G2L2', 0, '2027-01-24'), 13500);
+    assert.equal(getPointsForFinish('G2L2', 4, '2027-01-24'), 5400);
+    assert.equal(getPointsForFinish('G2L2', 5, '2027-01-24'), 3300);
+    assert.equal(getPointsForFinish('G2L2', 6, '2027-01-24'), 1350);
+
+    // New 2027 Super 750 prize-money bonus tiers
+    assert.equal(getPointsForFinish('G2L3_500K', 0, '2027-09-12'), 12500);
+    assert.equal(getPointsForFinish('G2L3_500K', 2, '2027-09-12'), 8800);
+    assert.equal(getPointsForFinish('G2L3_250K', 0, '2027-09-12'), 11700);
+    assert.equal(getPointsForFinish('G2L3_250K', 3, '2027-09-12'), 6400);
+    assert.equal(getPointsForFinish('G2L3', 0, '2027-09-12'), 11000);
+
+    // Unchanged tiers in 2027
+    assert.equal(getPointsForFinish('G2L4', 0, '2027-05-01'), 9200);
+    assert.equal(getPointsForFinish('G2L5', 0, '2027-05-01'), 7000);
+    assert.equal(getPointsForFinish('G2L6', 0, '2027-05-01'), 5500);
+    assert.equal(getPointsForFinish('G3_IC', 0, '2027-05-01'), 4000);
+    assert.equal(getPointsForFinish('G4', 0, '2027-05-01'), 400);
+
+    assert.deepEqual(getWtfStagePoints('2027-12-12'), {
+      winner: 16000,
+      runnerUp: 13600,
+      semi: 11300,
+      group3rd: 10050,
+      group4th: 8800,
+    });
+    assert.deepEqual(getOlympicMedalPoints('2028-07-30'), {
+      gold: 16500,
+      silver: 14100,
+      bronze: 12850,
+      fourth: 11600,
+    });
+  });
+
+  it('applies 2027 World Tour tier reclassifications and prize thresholds without altering 2026 tiers', () => {
+    // 2026 tiers unchanged
+    assert.equal(classifyBwfGrade('Denmark Open 2026', '', 'US$950,000', '2026-10-13'), 'G2L3');
+    assert.equal(classifyBwfGrade('Hong Kong Open 2026', '', 'US$500,000', '2026-09-08'), 'G2L4');
+    assert.equal(classifyBwfGrade('Singapore Open 2026', '', 'US$950,000', '2026-05-26'), 'G2L3');
+    assert.equal(classifyBwfGrade('German Open 2026', '', 'US$250,000', '2026-02-24'), 'G2L5');
+    assert.equal(classifyBwfGrade('Hylo Open 2026', '', 'US$500,000', '2026-10-27'), 'G2L4');
+    assert.equal(classifyBwfGrade('Syed Modi International 2026', '', 'US$250,000', '2026-11-24'), 'G2L5');
+    assert.equal(classifyBwfGrade('China Open 2026', '', 'US$2,000,000', '2026-07-21'), 'G2L2_500K');
+
+    // 2027 restructured World Tour tiers & updated $2.0M Super 1000 / $1.1M Super 750 prize thresholds
+    assert.equal(classifyBwfGrade('Denmark Open 2027', '', 'US$2,000,000', '2027-10-12'), 'G2L2');
+    assert.equal(classifyBwfGrade('China Open 2027', '', 'US$2,250,000', '2027-07-20'), 'G2L2_250K');
+    assert.equal(classifyBwfGrade('Indonesia Open 2027', '', 'US$2,500,000', '2027-06-01'), 'G2L2_500K');
+    assert.equal(classifyBwfGrade('Hong Kong Open 2027', '', 'US$1,100,000', '2027-09-07'), 'G2L3');
+    assert.equal(classifyBwfGrade('Japan Open 2027', '', 'US$1,350,000', '2027-07-13'), 'G2L3_250K');
+    assert.equal(classifyBwfGrade('India Open 2027', '', 'US$1,600,000', '2027-01-19'), 'G2L3_500K');
+    assert.equal(classifyBwfGrade('Singapore Open 2027', '', 'US$560,000', '2027-05-25'), 'G2L4');
+    assert.equal(classifyBwfGrade('German Open 2027', '', 'US$560,000', '2027-02-23'), 'G2L4');
+    assert.equal(classifyBwfGrade('Hylo Open 2027', '', 'US$290,000', '2027-10-26'), 'G2L5');
+    assert.equal(classifyBwfGrade('Syed Modi International 2027', '', 'US$140,000', '2027-11-23'), 'G2L6');
+    assert.equal(classifyBwfGrade('Philippines Open 2027', '', 'US$140,000', '2027-03-02'), 'G2L6');
+    assert.equal(classifyBwfGrade('China Super 100 2027', '', 'US$140,000', '2027-09-14'), 'G2L6');
+    assert.equal(classifyBwfGrade('Nordic Restricted Entry 2027', 'Restricted Entry', '', '2027-04-10'), 'G4');
+  });
+
+  it('scores 2027 World Tour Finals with 3x15 set scores and updated WTF points (16,000 / 13,600 / 11,300 / 10,050 / 8,800)', () => {
+    const wtf2027: CurrentWeekTournament = {
+      ...makeWtfTournament('Completed'),
+      id: 'wtf-2027',
+      name: 'BWF World Tour Finals 2027',
+      winnerPoints: 16000,
+      runnerUpPoints: 13600,
+      semiPoints: 11300,
+      qfPoints: 8800,
+      startDate: '2027-12-08',
+      endDate: '2027-12-12',
+    };
+
+    const matches3x15: ParsedMatch[] = [
+      // Group A: Player A (3-0) & Player B (2-1) advance; Player C (1-2) & Player D (0-3) eliminated -> C=3rd (10,050), D=4th (8,800)
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-08',
+        winnerNames: ['An Se-young'],
+        loserNames: ['Wang Zhiyi'],
+        winnerCountry: 'KOR',
+        loserCountry: 'CHN',
+        score: '15-11, 16-14',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-08',
+        winnerNames: ['Akane Yamaguchi'],
+        loserNames: ['Tomoka Miyazaki'],
+        winnerCountry: 'JPN',
+        loserCountry: 'JPN',
+        score: '15-12, 13-15, 21-20',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-09',
+        winnerNames: ['An Se-young'],
+        loserNames: ['Akane Yamaguchi'],
+        winnerCountry: 'KOR',
+        loserCountry: 'JPN',
+        score: '15-9, 15-10',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-09',
+        winnerNames: ['Wang Zhiyi'],
+        loserNames: ['Tomoka Miyazaki'],
+        winnerCountry: 'CHN',
+        loserCountry: 'JPN',
+        score: '15-13, 15-8',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-10',
+        winnerNames: ['An Se-young'],
+        loserNames: ['Tomoka Miyazaki'],
+        winnerCountry: 'KOR',
+        loserCountry: 'JPN',
+        score: '15-7, 15-11',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 2,
+        matchDate: '2027-12-10',
+        winnerNames: ['Wang Zhiyi'],
+        loserNames: ['Akane Yamaguchi'],
+        winnerCountry: 'CHN',
+        loserCountry: 'JPN',
+        score: '15-12, 15-13',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Semifinal',
+        roundTier: 1,
+        matchDate: '2027-12-11',
+        winnerNames: ['An Se-young'],
+        loserNames: ['Han Yue'],
+        winnerCountry: 'KOR',
+        loserCountry: 'CHN',
+        score: '15-10, 15-12',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Semifinal',
+        roundTier: 1,
+        matchDate: '2027-12-11',
+        winnerNames: ['Wang Zhiyi'],
+        loserNames: ['Chen Yufei'],
+        winnerCountry: 'CHN',
+        loserCountry: 'CHN',
+        score: '15-13, 12-15, 15-11',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Final',
+        roundTier: 0,
+        matchDate: '2027-12-12',
+        winnerNames: ['An Se-young'],
+        loserNames: ['Wang Zhiyi'],
+        winnerCountry: 'KOR',
+        loserCountry: 'CHN',
+        score: '15-12, 15-9',
+        isWalkover: false,
+      },
+    ];
+
+    const res = evaluateDisciplineProgress(matches3x15, wtf2027, 'WS', 'https://example.com/wtf-2027');
+    const find = (n: string) => res.find((r) => r.competitorName === n);
+
+    assert.equal(find('An Se-young')?.earnedPoints, 16000);
+    assert.equal(find('Wang Zhiyi')?.earnedPoints, 13600);
+    assert.equal(find('Han Yue')?.earnedPoints, 11300);
+    assert.equal(find('Akane Yamaguchi')?.roundLabel, 'Group (3rd)');
+    assert.equal(find('Akane Yamaguchi')?.earnedPoints, 10050);
+    assert.equal(find('Tomoka Miyazaki')?.roundLabel, 'Group (4th)');
+    assert.equal(find('Tomoka Miyazaki')?.earnedPoints, 8800);
+  });
+
+  it('scores 2027 Super 1000 Singles 48-player group stage (2nd = 3,300, 3rd = 1,350, R16 = 5,400)', () => {
+    const denmark2027: CurrentWeekTournament = {
+      id: 'denmark-2027',
+      name: 'Denmark Open 2027',
+      gradeCode: 'G2L2',
+      gradeLabel: 'Grade 2 — World Tour',
+      levelLabel: 'Level 2 · Super 1000 / Asian Champs',
+      host: 'Odense, Denmark',
+      venue: 'Jyske Bank Arena',
+      startDate: '2027-10-12',
+      endDate: '2027-10-22',
+      prizeMoney: 'US$2,000,000',
+      winnerPoints: 13500,
+      runnerUpPoints: 11500,
+      semiPoints: 9500,
+      qfPoints: 7400,
+      bwfResultsUrl: 'https://example.com/denmark-2027',
+      sourceUrl: 'https://example.com/denmark-2027',
+      matchCount: 4,
+      status: 'Completed',
+      activeDisciplines: ['MS'],
+    };
+
+    const matches: ParsedMatch[] = [
+      {
+        roundRaw: 'Group A',
+        roundTier: 4,
+        matchDate: '2027-10-12',
+        winnerNames: ['Viktor Axelsen'],
+        loserNames: ['Anders Antonsen'],
+        winnerCountry: 'DEN',
+        loserCountry: 'DEN',
+        score: '15-12, 15-11',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 4,
+        matchDate: '2027-10-13',
+        winnerNames: ['Viktor Axelsen'],
+        loserNames: ['Rasmus Gemke'],
+        winnerCountry: 'DEN',
+        loserCountry: 'DEN',
+        score: '15-10, 15-9',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Group A',
+        roundTier: 4,
+        matchDate: '2027-10-14',
+        winnerNames: ['Anders Antonsen'],
+        loserNames: ['Rasmus Gemke'],
+        winnerCountry: 'DEN',
+        loserCountry: 'DEN',
+        score: '15-13, 15-12',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Round of 16',
+        roundTier: 3,
+        matchDate: '2027-10-17',
+        winnerNames: ['Shi Yuqi'],
+        loserNames: ['Viktor Axelsen'],
+        winnerCountry: 'CHN',
+        loserCountry: 'DEN',
+        score: '15-13, 14-16, 15-11',
+        isWalkover: false,
+      },
+    ];
+
+    const res = evaluateDisciplineProgress(matches, denmark2027, 'MS', 'https://example.com/denmark-2027');
+    const find = (n: string) => res.find((r) => r.competitorName === n);
+
+    assert.equal(find('Viktor Axelsen')?.earnedPoints, 5400);
+    assert.equal(find('Anders Antonsen')?.roundLabel, 'Group (2nd)');
+    assert.equal(find('Anders Antonsen')?.earnedPoints, 3300);
+    assert.equal(find('Rasmus Gemke')?.roundLabel, 'Group (3rd)');
+    assert.equal(find('Rasmus Gemke')?.earnedPoints, 1350);
+  });
+
+  it('enforces 2027 Clause 4.4 (opening walkover loss = 0 pts) & Clause 4.5 (DNS forfeits prior matches) only for >= 2027', () => {
+    const s500_2027: CurrentWeekTournament = {
+      id: 'ger-2027',
+      name: 'German Open 2027',
+      gradeCode: 'G2L4',
+      gradeLabel: 'Grade 2 — World Tour',
+      levelLabel: 'Level 4 · Super 500 / European Champs',
+      host: 'Mülheim, Germany',
+      venue: 'Westenergie Sporthalle',
+      startDate: '2027-02-23',
+      endDate: '2027-02-28',
+      prizeMoney: 'US$560,000',
+      winnerPoints: 9200,
+      runnerUpPoints: 7800,
+      semiPoints: 6420,
+      qfPoints: 5040,
+      bwfResultsUrl: 'https://example.com/ger-2027',
+      sourceUrl: 'https://example.com/ger-2027',
+      matchCount: 4,
+      status: 'Completed',
+      activeDisciplines: ['MS'],
+    };
+
+    const matches2027: ParsedMatch[] = [
+      // Player A wins R32 by walkover over Player B -> B gets 0 pts (Clause 4.4); A wins by walkover -> keeps points
+      {
+        roundRaw: 'Round of 32',
+        roundTier: 4,
+        matchDate: '2027-02-24',
+        winnerNames: ['Player A'],
+        loserNames: ['Player B'],
+        winnerCountry: 'MAS',
+        loserCountry: 'INA',
+        score: 'w/o',
+        isWalkover: true,
+      },
+      // Player A then gives walkover in R16 -> Clause 4.2.4: won R1 by walkover & gave walkover in R2 => R16 loser pts (3,600)
+      {
+        roundRaw: 'Round of 16',
+        roundTier: 3,
+        matchDate: '2027-02-25',
+        winnerNames: ['Player C'],
+        loserNames: ['Player A'],
+        winnerCountry: 'JPN',
+        loserCountry: 'MAS',
+        score: 'w/o',
+        isWalkover: true,
+      },
+      // Player D wins R32 cleanly, then DNS in R16 -> Clause 4.5: forfeits all points (0 pts)
+      {
+        roundRaw: 'Round of 32',
+        roundTier: 4,
+        matchDate: '2027-02-24',
+        winnerNames: ['Player D'],
+        loserNames: ['Player E'],
+        winnerCountry: 'KOR',
+        loserCountry: 'THA',
+        score: '15-10, 15-12',
+        isWalkover: false,
+      },
+      {
+        roundRaw: 'Round of 16',
+        roundTier: 3,
+        matchDate: '2027-02-25',
+        winnerNames: ['Player F'],
+        loserNames: ['Player D'],
+        winnerCountry: 'CHN',
+        loserCountry: 'KOR',
+        score: 'DNS',
+        isWalkover: true,
+        isDns: true,
+      },
+    ];
+
+    const res2027 = evaluateDisciplineProgress(matches2027, s500_2027, 'MS', 'https://example.com/ger-2027');
+    const find2027 = (n: string) => res2027.find((r) => r.competitorName === n);
+
+    assert.equal(find2027('Player B')?.earnedPoints, 0);
+    assert.equal(find2027('Player B')?.roundLabel, 'Walkover');
+    assert.equal(find2027('Player A')?.earnedPoints, 3600);
+    assert.equal(find2027('Player D')?.earnedPoints, 0);
+    assert.equal(find2027('Player D')?.roundLabel, 'DNS');
+    assert.equal(find2027('Player E')?.earnedPoints, 2220);
+
+    // Same walkover match in 2026 must preserve existing 2026 V6.0 behavior
+    const s500_2026: CurrentWeekTournament = {
+      ...s500_2027,
+      id: 'ger-2026',
+      name: 'Indonesia Masters 2026',
+      startDate: '2026-01-20',
+      endDate: '2026-01-25',
+    };
+    const res2026 = evaluateDisciplineProgress([matches2027[0]], s500_2026, 'MS', 'https://example.com/ina-2026');
+    assert.equal(res2026.find((r) => r.competitorName === 'Player B')?.earnedPoints, 2220);
+  });
+
+  it('handles mixed 2026 + 2027 52-week rolling window cleanly (2027 S1000 Champion 13,500 replacing 2026 S1000 Champion 12,000)', () => {
+    const floorJan2027 = buildFloorResultFromExtranetBreakdown(100000, 12, [
+      { tournament: 'Malaysia Open 2026', date: '2026-01-11', round: 'W', points: 12000, counted: true },
+      { tournament: 'All England Open 2026', date: '2026-03-15', round: 'RU', points: 10200, counted: true },
+      { tournament: 'Indonesia Open 2026', date: '2026-06-07', round: 'W', points: 12000, counted: true },
+      { tournament: 'China Open 2026', date: '2026-07-26', round: 'SF', points: 9500, counted: true },
+      { tournament: 'World Championships 2026', date: '2026-08-23', round: 'RU', points: 12500, counted: true },
+      { tournament: 'Denmark Open 2026', date: '2026-10-18', round: 'W', points: 11000, counted: true },
+      { tournament: 'French Open 2026', date: '2026-10-25', round: 'SF', points: 7700, counted: true },
+      { tournament: 'Japan Masters 2026', date: '2026-11-15', round: 'W', points: 9200, counted: true },
+      { tournament: 'BWF World Tour Finals 2026', date: '2026-12-13', round: 'SF', points: 10000, counted: true },
+      { tournament: 'Singapore Open 2026', date: '2026-05-31', round: 'QF', points: 5900, counted: true },
+      { tournament: 'Korea Open 2026', date: '2026-09-06', round: 'QF', points: 5040, counted: false },
+    ]);
+
+    const malaysia2027Win: PlayerTournamentProgress = {
+      competitorName: 'Test Champion',
+      normalizedKey: 'testchampion',
+      tokenKey: 'champion test',
+      countryName: 'KOR',
+      discipline: 'WS',
+      tournamentId: 'mas-2027',
+      tournamentName: 'Malaysia Open 2027',
+      gradeCode: 'G2L2',
+      gradeLabel: 'Level 2 · Super 1000 / Asian Champs',
+      finishIndex: 0,
+      roundLabel: 'Champion',
+      status: 'Champion',
+      earnedPoints: getPointsForFinish('G2L2', 0, '2027-01-12'),
+      matchesWon: 6,
+      matchesLost: 0,
+      isStillInTournament: false,
+      nextRoundLabel: null,
+      nextMatchPoints: null,
+      maxTournamentPoints: null,
+      resultUrl: 'https://example.com/mas-2027',
+      bwfResultsUrl: 'https://example.com/mas-2027',
+    };
+
+    const malaysia2026Exp: ExpiringResult = {
+      competitorName: 'Test Champion',
+      normalizedKey: 'testchampion',
+      tokenKey: 'champion test',
+      discipline: 'WS',
+      tournamentName: '2026 Malaysia Open',
+      expiringPoints: getPointsForFinish('G2L2', 0, '2026-01-11'),
+      lastYearFinish: 'Defending Champion',
+      resultUrl: 'https://example.com/mas-2026',
+    };
+
+    assert.equal(malaysia2027Win.earnedPoints, 13500);
+    assert.equal(malaysia2026Exp.expiringPoints, 12000);
+
+    const proj = computeLiveProjectionForEntry(
+      {
+        id: 'ws-test-champion',
+        rank: 1,
+        name: 'Test Champion',
+        countryCode: 'KOR',
+        points: 100000,
+        tournamentsCount: 12,
+        exactTenthBest: floorJan2027.tenthBestFloor,
+        exactEleventhBest: floorJan2027.eleventhBestFloor,
+        floorData: floorJan2027,
+        weekStart: '2027-01-11',
+        activeTournamentNames: ['Malaysia Open 2027'],
+      },
+      [malaysia2027Win],
+      [malaysia2026Exp],
+    );
+
+    assert.equal(proj.projectedDelta, 1500);
+    assert.equal(proj.projectedPoints, 101500);
+
+    const breakdown = buildPlayerLivePointsBreakdown({
+      officialPoints: 100000,
+      tournamentsCount: 12,
+      floorData: floorJan2027,
+      projection: proj,
+      matchedProgress: malaysia2027Win,
+      matchedExpiring: malaysia2026Exp,
+      weekDisplay: 'Mon, Jan 11 – Sun, Jan 17, 2027',
+      weekStart: '2027-01-11',
+      weekEnd: '2027-01-17',
+      activeTournamentNames: ['Malaysia Open 2027'],
+    });
+    assert.equal(breakdown.specVersion, BWF_2027_SPEC_VERSION);
+    assert.equal(breakdown.livePoints, 101500);
+  });
+});
+

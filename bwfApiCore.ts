@@ -2,9 +2,6 @@
 // Runs identically in Node.js (Express), Electron Desktop, and Chrome Extension MV3 Service Worker.
 
 import {
-  BWF_V6_POINTS_TABLE,
-  BWF_V6_SPEC_URL,
-  BWF_V6_SPEC_VERSION,
   applyCompletedToFloorData,
   buildPlayerLivePointsBreakdown,
   classifyBwfGrade,
@@ -12,6 +9,8 @@ import {
   fetchBadonavi,
   fetchPlayersTenthBestFloors,
   fetchSinglePlayerFloorWithBreakdown,
+  getBwfPointsTableRows,
+  getBwfSpecMeta,
   getExtranetLiveSyncStatus,
   getExtranetPlayerFloor,
   ingestExtranetPlayerBreakdown,
@@ -2285,6 +2284,8 @@ export function handleCurrentWeekTournaments(
       const forceRefresh = req.query.refresh === 'true';
       const dataset = await loadLiveWeekDataset(forceRefresh);
 
+      const specMeta = getBwfSpecMeta(dataset.liveWindow.weekStart);
+
       res.json({
         weekStart: dataset.liveWindow.weekStart,
         weekEnd: dataset.liveWindow.weekEnd,
@@ -2292,13 +2293,15 @@ export function handleCurrentWeekTournaments(
         year: dataset.liveWindow.year,
         weekDisplay: dataset.liveWindow.weekDisplay,
         bwfCalendarUrl: dataset.liveWindow.bwfCalendarUrl,
-        specUrl: BWF_V6_SPEC_URL,
-        specVersion: BWF_V6_SPEC_VERSION,
+        specUrl: specMeta.specUrl,
+        specVersion: specMeta.specVersion,
         tournaments: dataset.tournaments,
         totalMatchesProcessed: dataset.totalMatchesProcessed,
         bwfDirectReachable: dataset.bwfDirectReachable,
         dataSourceNote: dataset.dataSourceNote,
-        pointsTable: Object.values(BWF_V6_POINTS_TABLE),
+        pointsTable: getBwfPointsTableRows(dataset.liveWindow.weekStart),
+        pointsTable2026: getBwfPointsTableRows(2026),
+        pointsTable2027: getBwfPointsTableRows(2027),
         fetchedAt: dataset.fetchedAt,
         extranetSyncStatus: getExtranetLiveSyncStatus(),
       });
@@ -2859,18 +2862,14 @@ export function handleRankings(
             ).length,
             activePlayersCount,
             totalMatchesProcessed: liveWeek.totalMatchesProcessed,
-            specVersion: BWF_V6_SPEC_VERSION,
-            specUrl: BWF_V6_SPEC_URL,
+            specVersion: getBwfSpecMeta(liveWeek.liveWindow.weekStart).specVersion,
+            specUrl: getBwfSpecMeta(liveWeek.liveWindow.weekStart).specUrl,
             bwfCalendarUrl: liveWeek.liveWindow.bwfCalendarUrl,
           },
           sources: [
             {
-              title: 'BWF Section 5.3.3.1 (26 Apr 2026 V6.0)',
-              uri: BWF_V6_SPEC_URL,
-            },
-            {
-              title: `BWF ${liveWeek.liveWindow.year} Tournament Calendar`,
-              uri: liveWeek.liveWindow.bwfCalendarUrl,
+              title: `BWF ${Math.max(2027, liveWeek.liveWindow.year)} Tournament Calendar`,
+              uri: `https://corporate.bwfbadminton.com/events/calendar/${Math.max(2027, liveWeek.liveWindow.year)}/remaining/0/-1/`,
             },
             ...(extranetEntries.length > 0
               ? [

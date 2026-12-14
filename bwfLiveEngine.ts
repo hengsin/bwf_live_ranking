@@ -1,9 +1,12 @@
 /**
- * BWF Section 5.3.3.1 — World Ranking System (In Force: 26 April 2026, Version 6.0)
+ * BWF Section 5.3.3.1 — World Ranking System
+ *   - Effective < 2027-01-01: 26 April 2026, Version 6.0
+ *   - Effective >= 2027-01-01: 1 January 2027, Version 1.0
  * Live Current-Week Tournament Results & Projected Ranking Engine
  *
- * Official Specification:
- * https://extranet.bwf.sport/docs/document-system/81/1466/1471/Section%205.3.3.1%20-%20World%20Ranking%20System%20-%2026%20April%202026%20V6.0.pdf
+ * Official Specifications:
+ * - 2026 V6.0: https://extranet.bwf.sport/docs/document-system/81/1466/1471/Section%205.3.3.1%20-%20World%20Ranking%20System%20-%2026%20April%202026%20V6.0.pdf
+ * - 2027 V1.0: https://extranet.bwf.sport/docs/document-system/81/1466/1471/Section%205.3.3.1%20-%20World%20Ranking%20System%20-%20Effective%2001%20January%202027%20V1.0.pdf
  *
  * Official Calendar Pattern:
  * https://corporate.bwfbadminton.com/events/calendar/{year}/remaining/0/-1/
@@ -33,6 +36,8 @@ export type BwfGradeCode =
   | 'G2L2_500K'
   | 'G2L2_250K'
   | 'G2L2'
+  | 'G2L3_500K'
+  | 'G2L3_250K'
   | 'G2L3'
   | 'G2L4'
   | 'G2L5'
@@ -41,6 +46,8 @@ export type BwfGradeCode =
   | 'G3_IS'
   | 'G3_FS'
   | 'G4';
+
+export type BwfV6GradeCode = Exclude<BwfGradeCode, 'G2L3_500K' | 'G2L3_250K'>;
 
 export interface BwfPointsRow {
   gradeCode: BwfGradeCode;
@@ -67,10 +74,67 @@ export const BWF_V6_SPEC_URL =
 
 export const BWF_V6_SPEC_VERSION = 'BWF Section 5.3.3.1 · 26 April 2026 V6.0';
 
+export const BWF_2027_EFFECTIVE_DATE = '2027-01-01';
+
+export const BWF_2027_SPEC_URL =
+  'https://extranet.bwf.sport/docs/document-system/81/1466/1471/Section%205.3.3.1%20-%20World%20Ranking%20System%20-%20Effective%2001%20January%202027%20V1.0.pdf';
+
+export const BWF_2027_SPEC_VERSION = 'BWF Section 5.3.3.1 · 1 January 2027 V1.0';
+
 /**
- * Exact official BWF Section 5.3.3.1 (26 April 2026, Version 6.0) Points Table
+ * Returns true if the given ISO date (YYYY-MM-DD), year number, or string containing a 4-digit year
+ * falls on or after the 1 January 2027 effective date of BWF Section 5.3.3.1 (2027 V1.0).
+ * Defaults strictly to false (2026 V6.0) when omitted or unparseable so 2026 rankings are unaffected.
  */
-export const BWF_V6_POINTS_TABLE: Record<BwfGradeCode, BwfPointsRow> = {
+export function isBwf2027RulesEffective(dateOrYear?: string | number | null): boolean {
+  if (typeof dateOrYear === 'number') {
+    return Number.isFinite(dateOrYear) && dateOrYear >= 2027;
+  }
+  if (typeof dateOrYear !== 'string') return false;
+  const trimmed = dateOrYear.trim();
+  if (!trimmed) return false;
+  const isoMatch = trimmed.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) {
+    return isoMatch[1] >= BWF_2027_EFFECTIVE_DATE;
+  }
+  const yearMatch = trimmed.match(/\b(20\d{2})\b/);
+  if (yearMatch) {
+    return Number(yearMatch[1]) >= 2027;
+  }
+  return false;
+}
+
+export interface BwfSpecMeta {
+  specVersion: string;
+  specUrl: string;
+  shortTitle: string;
+  effectiveDate: string;
+  is2027: boolean;
+}
+
+export function getBwfSpecMeta(dateOrYear?: string | number | null): BwfSpecMeta {
+  if (isBwf2027RulesEffective(dateOrYear)) {
+    return {
+      specVersion: BWF_2027_SPEC_VERSION,
+      specUrl: BWF_2027_SPEC_URL,
+      shortTitle: 'BWF Section 5.3.3.1 (1 Jan 2027 V1.0)',
+      effectiveDate: BWF_2027_EFFECTIVE_DATE,
+      is2027: true,
+    };
+  }
+  return {
+    specVersion: BWF_V6_SPEC_VERSION,
+    specUrl: BWF_V6_SPEC_URL,
+    shortTitle: 'BWF Section 5.3.3.1 (26 Apr 2026 V6.0)',
+    effectiveDate: '2026-04-26',
+    is2027: false,
+  };
+}
+
+/**
+ * Exact official BWF Section 5.3.3.1 (26 April 2026, Version 6.0) Points Table (effective < 2027-01-01)
+ */
+export const BWF_V6_POINTS_TABLE: Record<BwfV6GradeCode, BwfPointsRow> = {
   G1: {
     gradeCode: 'G1',
     gradeGroup: 'Grade 1 — BWF Tournaments',
@@ -151,6 +215,168 @@ export const BWF_V6_POINTS_TABLE: Record<BwfGradeCode, BwfPointsRow> = {
   },
 };
 
+/**
+ * Exact official BWF Section 5.3.3.1 (Effective 1 January 2027, Version 1.0) Points Table.
+ * Note: Corrects three single-digit PDF typographical omissions in the initial V1.0 PDF table
+ * (Grade 1 R64: 1650 vs printed "650"; G2L2_500K R32: 3700 vs printed "700"; G2L2_250K QF: 8000 vs printed "800").
+ */
+export const BWF_2027_POINTS_TABLE: Record<BwfGradeCode, BwfPointsRow> = {
+  G1: {
+    gradeCode: 'G1',
+    gradeGroup: 'Grade 1 — BWF Tournaments',
+    levelLabel: 'World Championships / Olympic Games',
+    points: [16500, 14100, 11600, 9000, 6600, 4000, 1650, 820, 330, 170, 85],
+  },
+  G2L1: {
+    gradeCode: 'G2L1',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 1 · World Tour Finals',
+    points: [16000, 13600, 11300, 8800, 6400, 3900, 1600, 790, 320, 160, 80],
+  },
+  G2L2_500K: {
+    gradeCode: 'G2L2_500K',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 2 · Super 1000 (+$500K Prize)',
+    points: [15000, 12800, 10600, 8200, 6000, 3700, 1500, 740, 300, 150, 75],
+  },
+  G2L2_250K: {
+    gradeCode: 'G2L2_250K',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 2 · Super 1000 (+$250K Prize)',
+    points: [14200, 12100, 10000, 8000, 5700, 3500, 1420, 700, 280, 140, 70],
+  },
+  G2L2: {
+    gradeCode: 'G2L2',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 2 · Super 1000 / Asian Champs',
+    points: [13500, 11500, 9500, 7400, 5400, 3300, 1350, 670, 270, 135, 65],
+  },
+  G2L3_500K: {
+    gradeCode: 'G2L3_500K',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 3 · Super 750 (+$500K Prize)',
+    points: [12500, 10600, 8800, 6900, 5000, 3100, 1250, 620, 250, 130, 60],
+  },
+  G2L3_250K: {
+    gradeCode: 'G2L3_250K',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 3 · Super 750 (+$250K Prize)',
+    points: [11700, 10000, 8200, 6400, 4700, 2900, 1170, 580, 230, 120, 55],
+  },
+  G2L3: {
+    gradeCode: 'G2L3',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 3 · Super 750',
+    points: [11000, 9350, 7700, 6050, 4320, 2660, 1060, 520, 210, 100, 50],
+  },
+  G2L4: {
+    gradeCode: 'G2L4',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 4 · Super 500 / European Champs',
+    points: [9200, 7800, 6420, 5040, 3600, 2220, 880, 430, 170, 80, 40],
+  },
+  G2L5: {
+    gradeCode: 'G2L5',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 5 · Super 300 / Pan Am Champs',
+    points: [7000, 5950, 4900, 3850, 2750, 1670, 660, 320, 130, 60, 30],
+  },
+  G2L6: {
+    gradeCode: 'G2L6',
+    gradeGroup: 'Grade 2 — World Tour',
+    levelLabel: 'Level 6 · Super 100',
+    points: [5500, 4680, 3850, 3030, 2110, 1290, 510, 240, 100, 45, 30],
+  },
+  G3_IC: {
+    gradeCode: 'G3_IC',
+    gradeGroup: 'Grade 3 — Continental Circuit',
+    levelLabel: 'International Challenge',
+    points: [4000, 3400, 2800, 2200, 1520, 920, 360, 170, 70, 30, 20],
+  },
+  G3_IS: {
+    gradeCode: 'G3_IS',
+    gradeGroup: 'Grade 3 — Continental Circuit',
+    levelLabel: 'International Series',
+    points: [2500, 2130, 1750, 1370, 920, 550, 210, 100, 40, 20, 10],
+  },
+  G3_FS: {
+    gradeCode: 'G3_FS',
+    gradeGroup: 'Grade 3 — Continental Circuit',
+    levelLabel: 'Future Series',
+    points: [1700, 1420, 1170, 920, 600, 350, 130, 60, 20, 10, 5],
+  },
+  G4: {
+    gradeCode: 'G4',
+    gradeGroup: 'Grade 4 — Restricted Entry',
+    levelLabel: 'Restricted Entry Tournaments',
+    points: [400, 330, 280, 200, 135, 80, 40, 15, 7, 4, 2],
+  },
+};
+
+export function getBwfPointsTableRows(dateOrYear?: string | number | null): BwfPointsRow[] {
+  return isBwf2027RulesEffective(dateOrYear)
+    ? Object.values(BWF_2027_POINTS_TABLE)
+    : Object.values(BWF_V6_POINTS_TABLE);
+}
+
+export function getBwfPointsRow(
+  gradeCode: BwfGradeCode,
+  dateOrYear?: string | number | null,
+): BwfPointsRow {
+  if (isBwf2027RulesEffective(dateOrYear)) {
+    return BWF_2027_POINTS_TABLE[gradeCode] ?? BWF_2027_POINTS_TABLE.G3_IS;
+  }
+  if (gradeCode === 'G2L3_500K' || gradeCode === 'G2L3_250K') {
+    return BWF_V6_POINTS_TABLE.G2L3;
+  }
+  return BWF_V6_POINTS_TABLE[gradeCode] ?? BWF_V6_POINTS_TABLE.G3_IS;
+}
+
+export interface WtfStagePoints {
+  winner: number;
+  runnerUp: number;
+  semi: number;
+  group3rd: number;
+  group4th: number;
+}
+
+export function getWtfStagePoints(dateOrYear?: string | number | null): WtfStagePoints {
+  if (isBwf2027RulesEffective(dateOrYear)) {
+    // BWF Section 5.3.3.1 (1 January 2027 V1.0) Clause 6.3 **
+    return {
+      winner: 16000,
+      runnerUp: 13600,
+      semi: 11300,
+      group3rd: 10050,
+      group4th: 8800,
+    };
+  }
+  // BWF Section 5.3.3.1 (26 April 2026 V6.0) Clause 6.3 **
+  return {
+    winner: 14000,
+    runnerUp: 12000,
+    semi: 10000,
+    group3rd: 8900,
+    group4th: 7800,
+  };
+}
+
+export interface OlympicMedalPoints {
+  gold: number;
+  silver: number;
+  bronze: number;
+  fourth: number;
+}
+
+export function getOlympicMedalPoints(dateOrYear?: string | number | null): OlympicMedalPoints {
+  if (isBwf2027RulesEffective(dateOrYear)) {
+    // BWF Section 5.3.3.1 (1 January 2027 V1.0) Clause 6.3 *
+    return { gold: 16500, silver: 14100, bronze: 12850, fourth: 11600 };
+  }
+  // BWF Section 5.3.3.1 (26 April 2026 V6.0) Clause 6.3 *
+  return { gold: 14500, silver: 12500, bronze: 11500, fourth: 10500 };
+}
+
 export interface TournamentWeekWindow {
   todayIso: string;
   weekStart: string; // Monday YYYY-MM-DD (pending official ranking week)
@@ -174,6 +400,7 @@ export interface ParsedMatch {
   loserCountry: string;
   score: string;
   isWalkover: boolean;
+  isDns?: boolean;
   isScheduled?: boolean;
 }
 
@@ -395,64 +622,140 @@ function isExcludedNonWorldRankingEvent(name: string): boolean {
   );
 }
 
-export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): BwfGradeCode {
+export function classifyBwfGrade(
+  name: string,
+  levelHint = '',
+  prizeHint = '',
+  dateOrYear?: string | number | null,
+): BwfGradeCode {
   const combined = `${name} ${levelHint}`.toLowerCase();
   const prizeNum = Number(prizeHint.replace(/[^0-9]/g, '')) || 0;
+  const is2027 = isBwf2027RulesEffective(dateOrYear ?? name);
 
   if (/\b(world championships|olympic games)\b/.test(combined)) return 'G1';
   if (/\bworld tour finals\b|\bwtf\b/.test(combined)) return 'G2L1';
 
-  // Explicit Super 100 tournaments first so "Baoji China Masters" / "Malaysia Super 100" / "Kudus Indonesia Masters" never misclassify
-  if (
-    /\bsuper\s*100\b|\bs100\b/.test(combined) ||
-    /\b(baoji\s+china\s+masters|ruichang\s+china\s+masters|kaohsiung\s+masters|al\s+ain\s+masters|guwahati\s+masters|odisha\s+masters|vietnam\s+open|indonesia\s+(masters\s+)?super\s*100|(kudus|pontianak|medan|surabaya|pekanbaru|malang)\s+indonesia\s+masters|indonesia\s+masters\s+(i|ii)\b|malaysia\s+super\s*100|abu\s+dhabi\s+masters)\b/.test(
-      combined,
-    )
-  ) {
-    return 'G2L6';
-  }
+  if (is2027) {
+    // 2027–2030 BWF World Tour structure (effective 1 January 2027):
+    // Super 100 (8 integrated World Tour events, base $140K): Philippines Open, Vietnam Open,
+    // Syed Modi International, Kaohsiung Masters, Indonesia Masters Super 100 I & II, Malaysia Super 100, China Super 100
+    if (
+      /\bsuper\s*100\b|\bs100\b/.test(combined) ||
+      /\b(philippines\s+open|syed\s+modi|china\s+super\s*100|baoji\s+china\s+masters|ruichang\s+china\s+masters|kaohsiung\s+masters|al\s+ain\s+masters|guwahati\s+masters|odisha\s+masters|vietnam\s+open|indonesia\s+(masters\s+)?super\s*100|(kudus|pontianak|medan|surabaya|pekanbaru|malang)\s+indonesia\s+masters|indonesia\s+masters\s+(i|ii)\b|malaysia\s+super\s*100|abu\s+dhabi\s+masters)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L6';
+    }
 
-  // Super 1000 & Grade 2 Level 2 (Asian Championships)
-  if (
-    /\bsuper\s*1000\b|\bs1000\b/.test(combined) ||
-    /\b(malaysia\s+open|all\s+england(\s+open)?|indonesia\s+open|china\s+open)\b/.test(combined)
-  ) {
-    if (prizeNum >= 1950000) return 'G2L2_500K';
-    if (prizeNum >= 1700000) return 'G2L2_250K';
-    return 'G2L2';
-  }
-  if (/\basia(n)?\s+(badminton\s+)?championships\b/.test(combined)) return 'G2L2';
+    // Super 1000 (5 events, base $2,000,000 -> +$250K >= $2,250,000, +$500K >= $2,500,000):
+    // Malaysia Open, All England Open, Indonesia Open, China Open, Denmark Open
+    if (
+      /\bsuper\s*1000\b|\bs1000\b/.test(combined) ||
+      /\b(malaysia\s+open|all\s+england(\s+open)?|indonesia\s+open|china\s+open|denmark\s+open)\b/.test(
+        combined,
+      )
+    ) {
+      if (prizeNum >= 2500000) return 'G2L2_500K';
+      if (prizeNum >= 2250000) return 'G2L2_250K';
+      return 'G2L2';
+    }
+    if (/\basia(n)?\s+(badminton\s+)?championships\b/.test(combined)) return 'G2L2';
 
-  // Super 750
-  if (
-    /\bsuper\s*750\b|\bs750\b/.test(combined) ||
-    /\b(india\s+open|singapore\s+open|japan\s+open|china\s+masters|denmark\s+open|french\s+open)\b/.test(
-      combined,
-    )
-  ) {
-    return 'G2L3';
-  }
+    // Super 750 (5 events, base $1,100,000 -> +$250K >= $1,350,000, +$500K >= $1,600,000):
+    // India Open, Hong Kong Open, Japan Open, French Open, China Masters
+    if (
+      /\bsuper\s*750\b|\bs750\b/.test(combined) ||
+      /\b(india\s+open|hong\s+kong\s+open|japan\s+open|french\s+open|china\s+masters)\b/.test(
+        combined,
+      )
+    ) {
+      if (prizeNum >= 1600000) return 'G2L3_500K';
+      if (prizeNum >= 1350000) return 'G2L3_250K';
+      return 'G2L3';
+    }
 
-  // Super 500 & European Championships
-  if (
-    /\bsuper\s*500\b|\bs500\b/.test(combined) ||
-    /\beuropean\s+(badminton\s+)?championships\b/.test(combined) ||
-    /\b(indonesia\s+masters|thailand\s+open|malaysia\s+masters|hong\s+kong\s+open|korea\s+open|arctic\s+open|hylo\s+open|japan\s+masters|kumamoto\s+masters|australian\s+(badminton\s+)?open)\b/.test(
-      combined,
-    )
-  ) {
-    return 'G2L4';
-  }
+    // Super 500 (9 events, base $560,000) & European Championships:
+    // Indonesia Masters, German Open, Korea Open, Singapore Open, Thailand Open, Malaysia Masters, Arctic Open, Japan Masters, Australian Open
+    if (
+      /\bsuper\s*500\b|\bs500\b/.test(combined) ||
+      /\beuropean\s+(badminton\s+)?championships\b/.test(combined) ||
+      /\b(indonesia\s+masters|german\s+open|korea\s+open|singapore\s+open|thailand\s+open|malaysia\s+masters|arctic\s+open|japan\s+masters|kumamoto\s+masters|australian\s+(badminton\s+)?open)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L4';
+    }
 
-  // Super 300 & Pan Am Championships
-  if (
-    /\bsuper\s*300\b|\bs300\b/.test(combined) ||
-    /\bpan\s+am(erican)?\s+(individual\s+|badminton\s+)?championships\b/.test(combined) ||
-    /\b(syed\s+modi|thailand\s+masters|german\s+open|orleans\s+masters|orléans\s+masters|swiss\s+open|taipei\s+open|chinese\s+taipei\s+open|us\s+open|u\.s\.\s+open|canada\s+open|macau\s+open|korea\s+masters|spain\s+masters|new\s+zealand\s+open)\b/.test(
-      combined,
-    )
-  ) {
-    return 'G2L5';
+    // Super 300 (8 events, base $290,000) & Pan Am Championships:
+    // Thailand Masters, Swiss Open, Orléans Masters, Taipei Open, Canada Open, U.S. Open, Hylo Open, Macau Open
+    if (
+      /\bsuper\s*300\b|\bs300\b/.test(combined) ||
+      /\bpan\s+am(erican)?\s+(individual\s+|badminton\s+)?championships\b/.test(combined) ||
+      /\b(thailand\s+masters|swiss\s+open|orleans\s+masters|orléans\s+masters|taipei\s+open|chinese\s+taipei\s+open|canada\s+open|us\s+open|u\.s\.\s+open|hylo\s+open|macau\s+open|korea\s+masters|spain\s+masters|new\s+zealand\s+open)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L5';
+    }
+
+    if (/\b(restricted\s+entry|grade\s*4|regional\s+closed)\b/.test(combined)) {
+      return 'G4';
+    }
+  } else {
+    // 2026 V6.0 BWF World Tour structure (effective < 2027-01-01 — zero change for 2026 rankings)
+    // Explicit Super 100 tournaments first so "Baoji China Masters" / "Malaysia Super 100" / "Kudus Indonesia Masters" never misclassify
+    if (
+      /\bsuper\s*100\b|\bs100\b/.test(combined) ||
+      /\b(baoji\s+china\s+masters|ruichang\s+china\s+masters|kaohsiung\s+masters|al\s+ain\s+masters|guwahati\s+masters|odisha\s+masters|vietnam\s+open|indonesia\s+(masters\s+)?super\s*100|(kudus|pontianak|medan|surabaya|pekanbaru|malang)\s+indonesia\s+masters|indonesia\s+masters\s+(i|ii)\b|malaysia\s+super\s*100|abu\s+dhabi\s+masters)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L6';
+    }
+
+    // Super 1000 & Grade 2 Level 2 (Asian Championships)
+    if (
+      /\bsuper\s*1000\b|\bs1000\b/.test(combined) ||
+      /\b(malaysia\s+open|all\s+england(\s+open)?|indonesia\s+open|china\s+open)\b/.test(combined)
+    ) {
+      if (prizeNum >= 1950000) return 'G2L2_500K';
+      if (prizeNum >= 1700000) return 'G2L2_250K';
+      return 'G2L2';
+    }
+    if (/\basia(n)?\s+(badminton\s+)?championships\b/.test(combined)) return 'G2L2';
+
+    // Super 750
+    if (
+      /\bsuper\s*750\b|\bs750\b/.test(combined) ||
+      /\b(india\s+open|singapore\s+open|japan\s+open|china\s+masters|denmark\s+open|french\s+open)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L3';
+    }
+
+    // Super 500 & European Championships
+    if (
+      /\bsuper\s*500\b|\bs500\b/.test(combined) ||
+      /\beuropean\s+(badminton\s+)?championships\b/.test(combined) ||
+      /\b(indonesia\s+masters|thailand\s+open|malaysia\s+masters|hong\s+kong\s+open|korea\s+open|arctic\s+open|hylo\s+open|japan\s+masters|kumamoto\s+masters|australian\s+(badminton\s+)?open)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L4';
+    }
+
+    // Super 300 & Pan Am Championships
+    if (
+      /\bsuper\s*300\b|\bs300\b/.test(combined) ||
+      /\bpan\s+am(erican)?\s+(individual\s+|badminton\s+)?championships\b/.test(combined) ||
+      /\b(syed\s+modi|thailand\s+masters|german\s+open|orleans\s+masters|orléans\s+masters|swiss\s+open|taipei\s+open|chinese\s+taipei\s+open|us\s+open|u\.s\.\s+open|canada\s+open|macau\s+open|korea\s+masters|spain\s+masters|new\s+zealand\s+open)\b/.test(
+        combined,
+      )
+    ) {
+      return 'G2L5';
+    }
   }
 
   // Grade 3: Explicit tier labels take precedence over tournament-name heuristics
@@ -496,8 +799,12 @@ export function classifyBwfGrade(name: string, levelHint = '', prizeHint = ''): 
   return 'G3_IS';
 }
 
-export function getPointsForFinish(gradeCode: BwfGradeCode, finishIndex: number): number {
-  const row = BWF_V6_POINTS_TABLE[gradeCode] ?? BWF_V6_POINTS_TABLE.G3_IS;
+export function getPointsForFinish(
+  gradeCode: BwfGradeCode,
+  finishIndex: number,
+  dateOrYear?: string | number | null,
+): number {
+  const row = getBwfPointsRow(gradeCode, dateOrYear);
   const clamped = Math.max(0, Math.min(row.points.length - 1, finishIndex));
   return row.points[clamped];
 }
@@ -747,7 +1054,7 @@ async function fetchWikiSeasonWeekMeta(
         venue: venueMatch ? cleanWikiText(venueMatch[1]) : '',
         level,
         prizeMoney,
-        gradeCode: classifyBwfGrade(name, level, prizeMoney ?? ''),
+        gradeCode: classifyBwfGrade(name, level, prizeMoney ?? '', startDate),
         startDate,
         endDate,
         wikiUrl: `https://en.wikipedia.org/wiki/${pageTitle}`,
@@ -849,6 +1156,7 @@ async function fetchPrevYearRollingWindow(window: TournamentWeekWindow): Promise
         tournamentName,
         levelMatch ? cleanWikiText(levelMatch[1]) : '',
         prizeMatch ? cleanWikiText(prizeMatch[1]) : '',
+        prevMondayIso,
       );
 
       if (drawLinkMatch) {
@@ -892,7 +1200,7 @@ async function fetchPrevYearRollingWindow(window: TournamentWeekWindow): Promise
             tokenKey: sortedTokensKey(pair.winner),
             discipline: disc,
             tournamentName: `${prevYear} ${tournamentName}`,
-            expiringPoints: getPointsForFinish(gradeCode, 0),
+            expiringPoints: getPointsForFinish(gradeCode, 0, prevMondayIso),
             lastYearFinish: 'Defending Champion',
             resultUrl: `https://en.wikipedia.org/wiki/${pageTitle}`,
           });
@@ -904,7 +1212,7 @@ async function fetchPrevYearRollingWindow(window: TournamentWeekWindow): Promise
             tokenKey: sortedTokensKey(pair.runnerUp),
             discipline: disc,
             tournamentName: `${prevYear} ${tournamentName}`,
-            expiringPoints: getPointsForFinish(gradeCode, 1),
+            expiringPoints: getPointsForFinish(gradeCode, 1, prevMondayIso),
             lastYearFinish: 'Defending Finalist',
             resultUrl: `https://en.wikipedia.org/wiki/${pageTitle}`,
           });
@@ -936,6 +1244,7 @@ async function fetchPrevYearRollingWindow(window: TournamentWeekWindow): Promise
           tournamentName,
           levelMatch ? cleanWikiText(levelMatch[1]) : '',
           prizeMatch ? cleanWikiText(prizeMatch[1]) : '',
+          prevYear,
         );
 
         activePrevDrawTasks.push({
@@ -968,7 +1277,7 @@ async function fetchPrevYearRollingWindow(window: TournamentWeekWindow): Promise
       gradeCode: BwfGradeCode,
       drawUrl: string,
     ): CurrentWeekTournament => {
-      const row = BWF_V6_POINTS_TABLE[gradeCode];
+      const row = getBwfPointsRow(gradeCode, prevMondayIso);
       return {
         id,
         name,
@@ -1440,7 +1749,18 @@ export function evaluateDisciplineProgress(
   discipline: DisciplineCode,
   eventResultUrl: string,
 ): PlayerTournamentProgress[] {
+  const tournamentDateRef = tournament.startDate || tournament.endDate || tournament.name;
+  const is2027 = isBwf2027RulesEffective(tournamentDateRef);
+  const wtfPts = getWtfStagePoints(tournamentDateRef);
+  const gradeRow = getBwfPointsRow(tournament.gradeCode, tournamentDateRef);
   const isWorldTourFinals = tournament.gradeCode === 'G2L1';
+  const is2027Super1000Singles =
+    is2027 &&
+    (discipline === 'MS' || discipline === 'WS') &&
+    (tournament.gradeCode === 'G2L2' ||
+      tournament.gradeCode === 'G2L2_250K' ||
+      tournament.gradeCode === 'G2L2_500K') &&
+    !/asia/i.test(tournament.name);
 
   const byCompetitor = new Map<
     string,
@@ -1453,6 +1773,8 @@ export function evaluateDisciplineProgress(
       wonFinal: boolean;
       lostFinal: boolean;
       hasEliminatingLoss: boolean;
+      lostByWalkover: boolean;
+      hasDns: boolean;
       bestWinTier: number;
       bestLossTier: number;
       scheduledNextTier: number;
@@ -1461,6 +1783,7 @@ export function evaluateDisciplineProgress(
       hasScheduledGroup: boolean;
       inKnockoutSF: boolean;
       lostKnockoutSF: boolean;
+      inKnockoutStage: boolean;
     }
   >();
 
@@ -1481,6 +1804,8 @@ export function evaluateDisciplineProgress(
         wonFinal: false,
         lostFinal: false,
         hasEliminatingLoss: false,
+        lostByWalkover: false,
+        hasDns: false,
         bestWinTier: 99,
         bestLossTier: 99,
         scheduledNextTier: 99,
@@ -1489,6 +1814,7 @@ export function evaluateDisciplineProgress(
         hasScheduledGroup: false,
         inKnockoutSF: false,
         lostKnockoutSF: false,
+        inKnockoutStage: false,
       };
       byCompetitor.set(key, rec);
     } else if (!rec.country && country) {
@@ -1500,6 +1826,7 @@ export function evaluateDisciplineProgress(
   let minCompletedRoundTier = 99;
   let anyDisciplineChampion = false;
   let anyKnockoutStarted = false;
+  let anySuper1000KnockoutStarted = false;
 
   interface GroupMatchStat {
     winnerKey: string;
@@ -1516,6 +1843,7 @@ export function evaluateDisciplineProgress(
     score: string,
     isWalkover: boolean,
   ): { gamesW: number; gamesL: number; ptsW: number; ptsL: number } => {
+    // Supports both 2026 3x21 (e.g. 21-15, 30-29) and 2027 3x15 (e.g. 15-10, 21-20) scoring systems
     const sets = [...score.matchAll(/(\d+)\s*[–-]\s*(\d+)/g)]
       .map((m) => [Number(m[1]), Number(m[2])] as const)
       .filter(([a, b]) => Math.max(a, b) >= 11 && Math.max(a, b) <= 35);
@@ -1554,6 +1882,7 @@ export function evaluateDisciplineProgress(
       const isGroupMatch =
         (isWorldTourFinals && m.roundTier >= 2) ||
         /\bgroup\b|\bround\s*robin\b|\bpool\b/i.test(m.roundRaw);
+      const isMatchDns = m.isDns === true || /\bdns\b|did\s+not\s+show/i.test(m.score);
 
       if (m.roundTier < minCompletedRoundTier) {
         minCompletedRoundTier = m.roundTier;
@@ -1561,11 +1890,14 @@ export function evaluateDisciplineProgress(
       if (m.roundTier <= 1) {
         anyKnockoutStarted = true;
       }
+      if (is2027Super1000Singles && !isGroupMatch && m.roundTier <= 3) {
+        anySuper1000KnockoutStarted = true;
+      }
       if (m.roundTier === 0) {
         anyDisciplineChampion = true;
       }
 
-      if (isWorldTourFinals && isGroupMatch && winner && loser) {
+      if ((isWorldTourFinals || is2027Super1000Singles) && isGroupMatch && winner && loser) {
         const wKey = normalizePlayerKey(winner.name);
         const lKey = normalizePlayerKey(loser.name);
         if (wKey && lKey && wKey !== lKey) {
@@ -1585,6 +1917,8 @@ export function evaluateDisciplineProgress(
         winner.matchesWon += 1;
         if (isGroupMatch) {
           winner.groupWins += 1;
+        } else if (is2027Super1000Singles && m.roundTier <= 3) {
+          winner.inKnockoutStage = true;
         }
         if (m.roundTier <= 1) {
           winner.inKnockoutSF = true;
@@ -1604,10 +1938,19 @@ export function evaluateDisciplineProgress(
 
       if (loser) {
         loser.matchesLost += 1;
+        if (m.isWalkover) {
+          loser.lostByWalkover = true;
+        }
+        if (isMatchDns) {
+          loser.hasDns = true;
+        }
         if (isGroupMatch) {
           loser.groupLosses += 1;
         } else {
           loser.hasEliminatingLoss = true;
+          if (is2027Super1000Singles && m.roundTier <= 3) {
+            loser.inKnockoutStage = true;
+          }
         }
         if (m.roundTier === 1) {
           loser.inKnockoutSF = true;
@@ -1643,12 +1986,16 @@ export function evaluateDisciplineProgress(
       if (m.roundTier <= 1 && (sideA || sideB)) {
         anyKnockoutStarted = true;
       }
+      if (is2027Super1000Singles && !isGroupMatch && m.roundTier <= 3 && (sideA || sideB)) {
+        anySuper1000KnockoutStarted = true;
+      }
       if (sideA) {
         if (m.roundTier < sideA.scheduledNextTier) {
           sideA.scheduledNextTier = m.roundTier;
         }
         if (isGroupMatch) sideA.hasScheduledGroup = true;
         if (m.roundTier <= 1) sideA.inKnockoutSF = true;
+        if (is2027Super1000Singles && !isGroupMatch && m.roundTier <= 3) sideA.inKnockoutStage = true;
       }
       if (sideB) {
         if (m.roundTier < sideB.scheduledNextTier) {
@@ -1656,6 +2003,7 @@ export function evaluateDisciplineProgress(
         }
         if (isGroupMatch) sideB.hasScheduledGroup = true;
         if (m.roundTier <= 1) sideB.inKnockoutSF = true;
+        if (is2027Super1000Singles && !isGroupMatch && m.roundTier <= 3) sideB.inKnockoutStage = true;
       }
     }
   }
@@ -1670,10 +2018,14 @@ export function evaluateDisciplineProgress(
   }
   const firstRoundFinishIndex = Math.min(7, Math.max(5, maxMainDrawTier + 1));
 
-  // For BWF World Tour Finals (G2L1), compute exact group placement (3rd = 8,900 vs 4th = 7,800)
-  // for eliminated group-stage competitors using BWF GCR 16.2 (Wins -> Head-to-Head -> Game Diff -> Point Diff).
+  // Round-robin group placement using BWF GCR 16.2 (Wins -> Head-to-Head -> Game Diff -> Point Diff):
+  // - For BWF World Tour Finals (G2L1): 3rd = group3rd (8,900 in 2026 / 10,050 in 2027), 4th = group4th (7,800 / 8,800).
+  // - For 2027 Super 1000 Singles (48-player 16 groups of 3 -> top 1 to R16): 2nd = 17-32 (finishIndex 5), 3rd = 33-64 (finishIndex 6).
   const wtfEliminatedGroupRank = new Map<string, 3 | 4>();
-  if (isWorldTourFinals && groupMatchStats.length > 0) {
+  const s1000EliminatedGroupRank = new Map<string, 2 | 3>();
+  const hasSuper1000GroupStage = is2027Super1000Singles && groupMatchStats.length > 0;
+
+  if ((isWorldTourFinals || hasSuper1000GroupStage) && groupMatchStats.length > 0) {
     // Partition group players into groups via explicit groupTag or connected components of group matches
     const adj = new Map<string, Set<string>>();
     const h2hWinner = new Map<string, string>(); // `${a}|${b}` -> winnerKey
@@ -1811,28 +2163,45 @@ export function evaluateDisciplineProgress(
       }
 
       const rankedGroup = rankClusterGcr16(comp);
-      const eliminatedInThisGroup = rankedGroup.filter((k) => {
-        const rec = byCompetitor.get(k);
-        return (
-          rec &&
-          !rec.wonFinal &&
-          !rec.lostFinal &&
-          !rec.inKnockoutSF &&
-          !rec.lostKnockoutSF &&
-          rec.bestWinTier > 1
-        );
-      });
+      if (isWorldTourFinals) {
+        const eliminatedInThisGroup = rankedGroup.filter((k) => {
+          const rec = byCompetitor.get(k);
+          return (
+            rec &&
+            !rec.wonFinal &&
+            !rec.lostFinal &&
+            !rec.inKnockoutSF &&
+            !rec.lostKnockoutSF &&
+            rec.bestWinTier > 1
+          );
+        });
 
-      if (eliminatedInThisGroup.length >= 2) {
-        // Higher-ranked eliminated competitor finishes 3rd (8,900); lower-ranked finishes 4th (7,800)
-        wtfEliminatedGroupRank.set(eliminatedInThisGroup[0], 3);
-        for (let idx = 1; idx < eliminatedInThisGroup.length; idx++) {
-          wtfEliminatedGroupRank.set(eliminatedInThisGroup[idx], 4);
+        if (eliminatedInThisGroup.length >= 2) {
+          wtfEliminatedGroupRank.set(eliminatedInThisGroup[0], 3);
+          for (let idx = 1; idx < eliminatedInThisGroup.length; idx++) {
+            wtfEliminatedGroupRank.set(eliminatedInThisGroup[idx], 4);
+          }
+        } else if (eliminatedInThisGroup.length === 1) {
+          const onlyKey = eliminatedInThisGroup[0];
+          const pos = rankedGroup.indexOf(onlyKey);
+          wtfEliminatedGroupRank.set(onlyKey, pos <= 2 ? 3 : 4);
         }
-      } else if (eliminatedInThisGroup.length === 1) {
-        const onlyKey = eliminatedInThisGroup[0];
-        const pos = rankedGroup.indexOf(onlyKey);
-        wtfEliminatedGroupRank.set(onlyKey, pos <= 2 ? 3 : 4);
+      } else if (hasSuper1000GroupStage) {
+        const eliminatedInThisGroup = rankedGroup.filter((k) => {
+          const rec = byCompetitor.get(k);
+          return rec && !rec.inKnockoutStage && !rec.wonFinal && !rec.lostFinal;
+        });
+        if (eliminatedInThisGroup.length >= 2) {
+          // 16 groups of 3: 1st advances to R16, 2nd finishes 17-32 (finishIndex 5), 3rd finishes 33-64 (finishIndex 6)
+          s1000EliminatedGroupRank.set(eliminatedInThisGroup[0], 2);
+          for (let idx = 1; idx < eliminatedInThisGroup.length; idx++) {
+            s1000EliminatedGroupRank.set(eliminatedInThisGroup[idx], 3);
+          }
+        } else if (eliminatedInThisGroup.length === 1) {
+          const onlyKey = eliminatedInThisGroup[0];
+          const pos = rankedGroup.indexOf(onlyKey);
+          s1000EliminatedGroupRank.set(onlyKey, pos <= 1 ? 2 : 3);
+        }
       }
     }
   }
@@ -1843,8 +2212,39 @@ export function evaluateDisciplineProgress(
     const hasScheduledMainDraw = rec.scheduledNextTier <= 6;
     if (!hasCompletedMainDraw && !hasScheduledMainDraw) continue;
 
+    // BWF Section 5.3.3.1 (Effective 1 January 2027) Clause 4.5:
+    // Players/pairs who do not show (DNS) for an event during a tournament forfeit all ranking points
+    // for any matches already completed in that event.
+    if (is2027 && rec.hasDns) {
+      out.push({
+        competitorName: rec.name,
+        normalizedKey: key,
+        tokenKey: sortedTokensKey(rec.name),
+        countryName: rec.country,
+        discipline,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        gradeCode: tournament.gradeCode,
+        gradeLabel: gradeRow.levelLabel,
+        finishIndex: 7,
+        roundLabel: 'DNS',
+        status: 'Eliminated',
+        earnedPoints: 0,
+        matchesWon: rec.matchesWon,
+        matchesLost: rec.matchesLost,
+        isStillInTournament: false,
+        nextRoundLabel: null,
+        nextMatchPoints: null,
+        maxTournamentPoints: null,
+        resultUrl: eventResultUrl,
+        bwfResultsUrl: tournament.bwfResultsUrl,
+      });
+      continue;
+    }
+
     // Dedicated BWF World Tour Finals (G2L1) 8-player Group Stage + Knockout scoring:
-    // Winner=14,000 | Runner-up=12,000 | SF=10,000 | 3rd in Group=8,900 | 4th in Group=7,800
+    // 2026 V6.0: Winner=14,000 | Runner-up=12,000 | SF=10,000 | 3rd=8,900 | 4th=7,800
+    // 2027 V1.0: Winner=16,000 | Runner-up=13,600 | SF=11,300 | 3rd=10,050 | 4th=8,800
     if (isWorldTourFinals) {
       let earnedPoints = 0;
       let finishIndex = 3;
@@ -1856,41 +2256,41 @@ export function evaluateDisciplineProgress(
       let maxTournamentPoints: number | null = null;
 
       if (rec.wonFinal) {
-        earnedPoints = 14000;
+        earnedPoints = wtfPts.winner;
         finishIndex = 0;
         roundLabel = 'Champion';
         status = 'Champion';
       } else if (rec.lostFinal) {
-        earnedPoints = 12000;
+        earnedPoints = wtfPts.runnerUp;
         finishIndex = 1;
         roundLabel = 'Runner-up';
         status = 'Finalist';
       } else if (rec.bestWinTier === 1) {
-        earnedPoints = 12000;
+        earnedPoints = wtfPts.runnerUp;
         finishIndex = 1;
         isStillInTournament = isTournamentOngoing;
         roundLabel = isStillInTournament ? 'Finalist (min. RU)' : 'Runner-up';
         status = 'Finalist';
         if (isStillInTournament) {
           nextRoundLabel = 'Final';
-          nextMatchPoints = 14000;
-          maxTournamentPoints = 14000;
+          nextMatchPoints = wtfPts.winner;
+          maxTournamentPoints = wtfPts.winner;
         }
       } else if (rec.lostKnockoutSF) {
-        earnedPoints = 10000;
+        earnedPoints = wtfPts.semi;
         finishIndex = 2;
         roundLabel = 'SF (3–4)';
         status = 'Eliminated';
       } else if (rec.inKnockoutSF) {
-        earnedPoints = 10000;
+        earnedPoints = wtfPts.semi;
         finishIndex = 2;
         isStillInTournament = isTournamentOngoing;
         roundLabel = isStillInTournament ? 'Semifinalist' : 'SF (3–4)';
         status = isStillInTournament ? 'In Contention' : 'Eliminated';
         if (isStillInTournament) {
           nextRoundLabel = 'SF';
-          nextMatchPoints = 12000;
-          maxTournamentPoints = 14000;
+          nextMatchPoints = wtfPts.runnerUp;
+          maxTournamentPoints = wtfPts.winner;
         }
       } else {
         const groupPlayed = rec.groupWins + rec.groupLosses;
@@ -1907,24 +2307,34 @@ export function evaluateDisciplineProgress(
           status = 'In Contention';
           isStillInTournament = true;
           nextRoundLabel = 'Group';
-          nextMatchPoints = 8900;
-          maxTournamentPoints = 14000;
+          nextMatchPoints = wtfPts.group3rd;
+          maxTournamentPoints = wtfPts.winner;
         } else if (eliminatedInGroup) {
           const exactGroupPlace =
             wtfEliminatedGroupRank.get(key) ?? (rec.groupWins >= 1 ? 3 : 4);
-          earnedPoints = exactGroupPlace === 3 ? 8900 : 7800;
+          earnedPoints = exactGroupPlace === 3 ? wtfPts.group3rd : wtfPts.group4th;
           finishIndex = 3;
           roundLabel = exactGroupPlace === 3 ? 'Group (3rd)' : 'Group (4th)';
           status = 'Eliminated';
         } else {
-          earnedPoints = rec.groupWins >= 2 ? 10000 : rec.groupWins === 1 ? 8900 : 7800;
+          earnedPoints =
+            rec.groupWins >= 2
+              ? wtfPts.semi
+              : rec.groupWins === 1
+                ? wtfPts.group3rd
+                : wtfPts.group4th;
           finishIndex = rec.groupWins >= 2 ? 2 : 3;
           roundLabel = rec.groupWins >= 2 ? 'Semifinalist' : 'Group Stage';
           status = 'In Contention';
           isStillInTournament = true;
           nextRoundLabel = rec.groupWins >= 2 && !rec.hasScheduledGroup ? 'SF' : 'Group';
-          nextMatchPoints = rec.groupWins >= 2 ? 12000 : rec.groupWins === 1 ? 10000 : 8900;
-          maxTournamentPoints = 14000;
+          nextMatchPoints =
+            rec.groupWins >= 2
+              ? wtfPts.runnerUp
+              : rec.groupWins === 1
+                ? wtfPts.semi
+                : wtfPts.group3rd;
+          maxTournamentPoints = wtfPts.winner;
         }
       }
 
@@ -1937,7 +2347,7 @@ export function evaluateDisciplineProgress(
         tournamentId: tournament.id,
         tournamentName: tournament.name,
         gradeCode: tournament.gradeCode,
-        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        gradeLabel: gradeRow.levelLabel,
         finishIndex,
         roundLabel,
         status,
@@ -1954,6 +2364,53 @@ export function evaluateDisciplineProgress(
       continue;
     }
 
+    // 2027 Super 1000 Singles (48-player format: 16 groups of 3 -> top 1 advances to R16 knockout)
+    // Per Clause 4.2.8: group 2nd place = 17-32 (finishIndex 5), group 3rd place = 33-64 (finishIndex 6).
+    if (
+      hasSuper1000GroupStage &&
+      !rec.inKnockoutStage &&
+      (rec.groupWins + rec.groupLosses > 0 || rec.hasScheduledGroup)
+    ) {
+      const groupPlayed = rec.groupWins + rec.groupLosses;
+      const eliminatedInGroup =
+        !isTournamentOngoing ||
+        anySuper1000KnockoutStarted ||
+        (groupPlayed >= 2 && !rec.hasScheduledGroup && rec.groupWins < 2);
+
+      if (eliminatedInGroup && groupPlayed > 0) {
+        const place = s1000EliminatedGroupRank.get(key) ?? (rec.groupWins >= 1 ? 2 : 3);
+        const finishIdx = place === 2 ? 5 : 6;
+        const lostOnlyByWalkover = rec.matchesWon === 0 && rec.lostByWalkover;
+        const earnedPoints = lostOnlyByWalkover
+          ? 0
+          : getPointsForFinish(tournament.gradeCode, finishIdx, tournamentDateRef);
+        out.push({
+          competitorName: rec.name,
+          normalizedKey: key,
+          tokenKey: sortedTokensKey(rec.name),
+          countryName: rec.country,
+          discipline,
+          tournamentId: tournament.id,
+          tournamentName: tournament.name,
+          gradeCode: tournament.gradeCode,
+          gradeLabel: gradeRow.levelLabel,
+          finishIndex: finishIdx,
+          roundLabel: lostOnlyByWalkover ? 'Walkover' : place === 2 ? 'Group (2nd)' : 'Group (3rd)',
+          status: 'Eliminated',
+          earnedPoints,
+          matchesWon: rec.matchesWon,
+          matchesLost: rec.matchesLost,
+          isStillInTournament: false,
+          nextRoundLabel: null,
+          nextMatchPoints: null,
+          maxTournamentPoints: null,
+          resultUrl: eventResultUrl,
+          bwfResultsUrl: tournament.bwfResultsUrl,
+        });
+        continue;
+      }
+    }
+
     // Standard knockout draw evaluation
     const isEliminated =
       rec.lostFinal ||
@@ -1962,6 +2419,36 @@ export function evaluateDisciplineProgress(
         !(rec.scheduledNextTier < rec.bestLossTier));
 
     if (hasCompletedMainDraw) {
+      // BWF Section 5.3.3.1 (Effective 1 January 2027) Clause 4.4:
+      // Player/pair losing by walkover without having won an earlier match receives 0 World Ranking points.
+      // (Clause 4.2.4 still awards R2 loser points if the player won R1 by walkover and gave a walkover in R2.)
+      if (is2027 && rec.matchesWon === 0 && rec.lostByWalkover && isEliminated) {
+        out.push({
+          competitorName: rec.name,
+          normalizedKey: key,
+          tokenKey: sortedTokensKey(rec.name),
+          countryName: rec.country,
+          discipline,
+          tournamentId: tournament.id,
+          tournamentName: tournament.name,
+          gradeCode: tournament.gradeCode,
+          gradeLabel: gradeRow.levelLabel,
+          finishIndex: Math.min(7, rec.bestFinishIndex),
+          roundLabel: 'Walkover',
+          status: 'Eliminated',
+          earnedPoints: 0,
+          matchesWon: rec.matchesWon,
+          matchesLost: rec.matchesLost,
+          isStillInTournament: false,
+          nextRoundLabel: null,
+          nextMatchPoints: null,
+          maxTournamentPoints: null,
+          resultUrl: eventResultUrl,
+          bwfResultsUrl: tournament.bwfResultsUrl,
+        });
+        continue;
+      }
+
       // BWF Clause 4.2.1: If player had 0 wins and lost their opening match after a bye
       // (i.e., lost in a round later than the first round of the draw), step back one round.
       let adjustedFinish = rec.bestFinishIndex;
@@ -1969,7 +2456,11 @@ export function evaluateDisciplineProgress(
         adjustedFinish = Math.min(firstRoundFinishIndex, adjustedFinish + 1);
       }
 
-      const earnedPoints = getPointsForFinish(tournament.gradeCode, adjustedFinish);
+      const earnedPoints = getPointsForFinish(
+        tournament.gradeCode,
+        adjustedFinish,
+        tournamentDateRef,
+      );
       const rawOngoing = isTournamentOngoing && !rec.wonFinal && !isEliminated;
       const nextRoundTier =
         rec.scheduledNextTier <= 6 && rec.scheduledNextTier < adjustedFinish
@@ -1988,10 +2479,10 @@ export function evaluateDisciplineProgress(
             : 'Eliminated';
 
       const nextMatchPoints = isStillInTournament
-        ? getPointsForFinish(tournament.gradeCode, nextRoundTier)
+        ? getPointsForFinish(tournament.gradeCode, nextRoundTier, tournamentDateRef)
         : null;
       const maxTournamentPoints = isStillInTournament
-        ? getPointsForFinish(tournament.gradeCode, 0)
+        ? getPointsForFinish(tournament.gradeCode, 0, tournamentDateRef)
         : null;
 
       out.push({
@@ -2003,7 +2494,7 @@ export function evaluateDisciplineProgress(
         tournamentId: tournament.id,
         tournamentName: tournament.name,
         gradeCode: tournament.gradeCode,
-        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        gradeLabel: gradeRow.levelLabel,
         finishIndex: adjustedFinish,
         roundLabel: finishIndexToLabel(adjustedFinish, isStillInTournament),
         status,
@@ -2033,7 +2524,7 @@ export function evaluateDisciplineProgress(
         tournamentId: tournament.id,
         tournamentName: tournament.name,
         gradeCode: tournament.gradeCode,
-        gradeLabel: BWF_V6_POINTS_TABLE[tournament.gradeCode].levelLabel,
+        gradeLabel: gradeRow.levelLabel,
         finishIndex: Math.min(7, nextRoundTier + 1),
         roundLabel: `Scheduled · ${nextLabel}`,
         status: 'In Contention',
@@ -2042,8 +2533,8 @@ export function evaluateDisciplineProgress(
         matchesLost: 0,
         isStillInTournament: true,
         nextRoundLabel: nextLabel,
-        nextMatchPoints: getPointsForFinish(tournament.gradeCode, nextRoundTier),
-        maxTournamentPoints: getPointsForFinish(tournament.gradeCode, 0),
+        nextMatchPoints: getPointsForFinish(tournament.gradeCode, nextRoundTier, tournamentDateRef),
+        maxTournamentPoints: getPointsForFinish(tournament.gradeCode, 0, tournamentDateRef),
         resultUrl: eventResultUrl,
         bwfResultsUrl: tournament.bwfResultsUrl,
       });
@@ -2880,7 +3371,7 @@ export function buildFloorResultFromExtranetBreakdown(
   const mapped: ParsedPriorTournament[] = rawItems
     .filter((t) => t && typeof t.tournament === 'string' && t.tournament.trim() && Number.isFinite(t.points) && t.points >= 0)
     .map((t) => {
-      const gradeCode = classifyBwfGrade(t.tournament);
+      const gradeCode = classifyBwfGrade(t.tournament, '', '', t.date ?? t.tournament);
       return {
         tournament: t.tournament.trim(),
         date: t.date ?? null,
@@ -3058,6 +3549,8 @@ export function shortBwfLevelLabel(gradeCode: BwfGradeCode, tournamentName = '')
     case 'G2L2_250K':
     case 'G2L2':
       return /asia/.test(lower) ? 'Asia Champs' : 'Super 1000';
+    case 'G2L3_500K':
+    case 'G2L3_250K':
     case 'G2L3':
       return 'Super 750';
     case 'G2L4':
@@ -3073,7 +3566,7 @@ export function shortBwfLevelLabel(gradeCode: BwfGradeCode, tournamentName = '')
     case 'G3_FS':
       return 'Future Series';
     case 'G4':
-      return 'Regional';
+      return /restricted/i.test(lower) ? 'Restricted Entry' : 'Regional';
     default:
       return 'BWF Graded';
   }
@@ -3527,20 +4020,27 @@ async function fetchSinglePlayerTenthBestFloor(
           adjustedFinish = Math.min(6, adjustedFinish + 1);
         }
 
-        const gradeCode = classifyBwfGrade(tName);
-        // BWF World Tour Super 1000 & Super 750 have strictly 32-entry main draws (no Round of 64);
+        const gradeCode = classifyBwfGrade(tName, '', '', firstDate);
+        const is2027Super1000SinglesHistory =
+          isBwf2027RulesEffective(firstDate) &&
+          (req.discipline === 'MS' || req.discipline === 'WS') &&
+          (gradeCode === 'G2L2' || gradeCode === 'G2L2_250K' || gradeCode === 'G2L2_500K');
+        // BWF World Tour Super 1000 (except 2027+ 48-player singles) & Super 750 have 32-entry main draws;
         // clamp occasional BadmintonPeople "Round of 64" labels on Round 1 matches to R32 (finishIndex 5).
         if (
           adjustedFinish === 6 &&
+          !is2027Super1000SinglesHistory &&
           (gradeCode === 'G2L2' ||
             gradeCode === 'G2L2_250K' ||
             gradeCode === 'G2L2_500K' ||
-            gradeCode === 'G2L3') &&
+            gradeCode === 'G2L3' ||
+            gradeCode === 'G2L3_250K' ||
+            gradeCode === 'G2L3_500K') &&
           !/asia/i.test(tName)
         ) {
           adjustedFinish = 5;
         }
-        const pts = getPointsForFinish(gradeCode, adjustedFinish);
+        const pts = getPointsForFinish(gradeCode, adjustedFinish, firstDate);
         if (pts > 0) {
           priorScores.push(pts);
           const yearStr = firstDate.slice(0, 4);
@@ -3732,7 +4232,7 @@ export function buildPlayerLivePointsBreakdown(params: {
       eleventhBestFloor: floorData?.eleventhBestFloor ?? null,
       reconciliationDelta: 0,
       weekDisplay,
-      specVersion: BWF_V6_SPEC_VERSION,
+      specVersion: getBwfSpecMeta(weekStart ?? weekEnd).specVersion,
       items,
       note: 'Individual 52-week tournament history is available for BWF Top 100 entries; current-week live adjustments are shown above.',
     };
@@ -4056,7 +4556,7 @@ export function buildPlayerLivePointsBreakdown(params: {
     eleventhBestFloor: floorData.eleventhBestFloor,
     reconciliationDelta,
     weekDisplay,
-    specVersion: BWF_V6_SPEC_VERSION,
+    specVersion: getBwfSpecMeta(weekStart ?? weekEnd).specVersion,
     items: [...activeCounted, ...droppedItems, ...outsideItems],
     note,
   };
@@ -4782,20 +5282,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
       for (let idx = 0; idx < unified.length; idx++) {
         const item = unified[idx];
-        const gradeCode = item.extranet
-          ? classifyBwfGrade(
-              item.extranet.name,
-              item.extranet.category || item.wikiEv?.level || item.bpCard?.levelCode || '',
-              item.extranet.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
-            )
-          : (item.wikiEv?.gradeCode ??
-            classifyBwfGrade(
-              item.name,
-              item.bpCard?.levelCode ?? item.wikiEv?.level ?? '',
-              item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
-            ));
-        const gradeRow = BWF_V6_POINTS_TABLE[gradeCode];
-        const slug = item.extranet?.slug || slugifyTournament(item.name);
         const startDate =
           item.extranet?.startDate ??
           item.bpCard?.startDate ??
@@ -4808,6 +5294,22 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           item.wikiEv?.endDate ??
           item.badonavi?.endDate ??
           window.weekEnd;
+        const gradeCode = item.extranet
+          ? classifyBwfGrade(
+              item.extranet.name,
+              item.extranet.category || item.wikiEv?.level || item.bpCard?.levelCode || '',
+              item.extranet.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+              startDate,
+            )
+          : (item.wikiEv?.gradeCode ??
+            classifyBwfGrade(
+              item.name,
+              item.bpCard?.levelCode ?? item.wikiEv?.level ?? '',
+              item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+              startDate,
+            ));
+        const gradeRow = getBwfPointsRow(gradeCode, startDate);
+        const slug = item.extranet?.slug || slugifyTournament(item.name);
         const resultsDateForUrl =
           window.todayIso < startDate
             ? startDate
@@ -5273,11 +5775,12 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       hasCalendarAhead && ongoingTournaments.length > 0 ? calendarWindow : window;
 
     const hasExtranetDirect = extranetTournaments.length > 0;
+    const activeSpecMeta = getBwfSpecMeta(liveWindow.weekStart);
     const dataSourceNote = hasExtranetDirect
-      ? `Synced directly from official BWF Extranet (extranet-lv.bwfbadminton.com) live tournament feeds, scored under ${BWF_V6_SPEC_VERSION}.`
+      ? `Synced directly from official BWF Extranet (extranet-lv.bwfbadminton.com) live tournament feeds, scored under ${activeSpecMeta.specVersion}.`
       : bwfDirect.reachable
         ? `Synced directly from corporate.bwfbadminton.com calendar (${liveWindow.year}) and live tournament result feeds.`
-        : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${liveWindow.year} BWF Season Calendar, scored under ${BWF_V6_SPEC_VERSION}.`;
+        : `Live current-week graded tournaments & match results synced from live BWF tournament feeds and the ${liveWindow.year} BWF Season Calendar, scored under ${activeSpecMeta.specVersion}.`;
 
     const dataset: LiveWeekDataset = {
       window,
@@ -5952,7 +6455,7 @@ export function computeLiveProjectionForEntry(
               floorExpiringItem?.url ??
               matchedExpiring?.resultUrl ??
               'https://en.wikipedia.org/wiki/2025_BWF_season',
-            bwfResultsUrl: BWF_V6_SPEC_URL,
+            bwfResultsUrl: getBwfSpecMeta(entry.weekStart).specUrl,
           }
         : null,
   };

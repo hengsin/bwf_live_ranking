@@ -212,6 +212,8 @@ export interface CurrentWeekResponse {
   bwfDirectReachable: boolean;
   dataSourceNote: string;
   pointsTable: BwfPointsRow[];
+  pointsTable2026?: BwfPointsRow[];
+  pointsTable2027?: BwfPointsRow[];
   fetchedAt: string;
   extranetSyncStatus?: ExtranetLiveSyncStatus;
 }

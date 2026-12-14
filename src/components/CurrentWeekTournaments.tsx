@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Calendar, ChevronDown, ChevronUp, ExternalLink, FileText } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import type { CurrentWeekResponse } from '../types/rankings';
 import { formatPoints, safeExternalHref } from '../utils/countries';
 import { useI18n } from '../lib/i18n';
@@ -19,6 +19,7 @@ export function CurrentWeekTournaments({
 }: CurrentWeekTournamentsProps) {
   const { t, translateTournamentStatus, translateWeekLabel } = useI18n();
   const [activePanel, setActivePanel] = useState<DisclosurePanel>('none');
+  const [selectedPointsYear, setSelectedPointsYear] = useState<'2026' | '2027' | null>(null);
 
   const roundColumns = [
     t('week.col.winner'),
@@ -43,8 +44,16 @@ export function CurrentWeekTournaments({
 
   if (!data) return null;
 
-  const calendarHref = safeExternalHref(data.bwfCalendarUrl);
-  const specHref = safeExternalHref(data.specUrl);
+  const calendarYear = Math.max(2027, data.year);
+  const calendarHref = safeExternalHref(
+    `https://corporate.bwfbadminton.com/events/calendar/${calendarYear}/remaining/0/-1/`,
+  );
+  const defaultPointsYear: '2026' | '2027' = data.year >= 2027 ? '2027' : '2026';
+  const activePointsYear = selectedPointsYear ?? defaultPointsYear;
+  const activePointsRows =
+    activePointsYear === '2027'
+      ? (data.pointsTable2027 ?? data.pointsTable)
+      : (data.pointsTable2026 ?? data.pointsTable);
   const togglePanel = (panel: 'events' | 'points') => {
     setActivePanel((prev) => (prev === panel ? 'none' : panel));
   };
@@ -118,24 +127,8 @@ export function CurrentWeekTournaments({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                 >
-                  <span>{t('week.bwfCalendar', { year: data.year })}</span>
+                  <span>{t('week.bwfCalendar', { year: calendarYear })}</span>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </a>
-              )}
-
-              {calendarHref && specHref && (
-                <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-              )}
-
-              {specHref && (
-                <a
-                  href={specHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
-                >
-                  <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('week.bwfSpecPdf')}</span>
                 </a>
               )}
             </div>
@@ -194,22 +187,8 @@ export function CurrentWeekTournaments({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]"
               >
-                <span>{t('week.calendarShort')}</span>
+                <span>{t('week.bwfCalendar', { year: calendarYear })}</span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            )}
-            {calendarHref && specHref && (
-              <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-            )}
-            {specHref && (
-              <a
-                href={specHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]"
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t('week.bwfSpecShort')}</span>
               </a>
             )}
           </div>
@@ -241,20 +220,50 @@ export function CurrentWeekTournaments({
       )}
 
       {/* Expandable Official BWF Points Matrix */}
-      {activePanel === 'points' && data.pointsTable.length > 0 && (
+      {activePanel === 'points' && activePointsRows.length > 0 && (
         <div className="bg-[var(--surface-subtle)] px-4 sm:px-6 py-4 space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-label font-semibold text-[var(--text-primary)]">
-              {t('week.pointsTitle')}
-            </h2>
-            <span className="text-compact text-[var(--text-muted)]">
-              {t('week.pointsSubtitle')}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h2 className="text-label font-semibold text-[var(--text-primary)]">
+                {t('week.pointsTitle')} ({activePointsYear})
+              </h2>
+              <p className="text-compact text-[var(--text-muted)]">
+                {t('week.pointsSubtitle')}
+                {' · '}
+                {activePointsYear === '2027'
+                  ? 'Effective 1 Jan 2027 · WTF Group 3rd: 10,050 · 4th: 8,800 · Olympics 3rd: 12,850 / 4th: 11,600'
+                  : '26 Apr 2026 V6.0 · WTF Group 3rd: 8,900 · 4th: 7,800 · Olympics 3rd: 11,500 / 4th: 10,500'}
+              </p>
+            </div>
+            <div
+              role="group"
+              aria-label="Points table rule year"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-label shrink-0"
+            >
+              {(['2026', '2027'] as const).map((yr) => {
+                const isSelected = activePointsYear === yr;
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedPointsYear(yr)}
+                    className={`px-3 py-1 rounded-md font-semibold tabular-nums transition-[background-color,color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] ${
+                      isSelected
+                        ? 'bg-[var(--accent-court-soft)] text-[var(--accent-court-ink)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t('week.pointsMatrixAria')}>
             <table className="w-full text-left border-collapse text-label">
               <caption className="sr-only">
-                {t('week.pointsCaption')}
+                {t('week.pointsCaption')} ({activePointsYear})
               </caption>
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
@@ -269,7 +278,7 @@ export function CurrentWeekTournaments({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
-                {data.pointsTable.map((row) => (
+                {activePointsRows.map((row) => (
                   <tr key={row.gradeCode} className="hover:bg-[var(--surface-panel)]/70 transition-colors duration-100">
                     <th scope="row" className="py-2 pr-4 text-[var(--text-primary)] font-medium whitespace-nowrap text-left">
                       {row.levelLabel}
