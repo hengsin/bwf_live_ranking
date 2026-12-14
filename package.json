@@ -2,7 +2,7 @@
   "name": "shuttlerank-bwf-live",
   "description": "Live Badminton World Federation (BWF) rankings dashboard across all five disciplines.",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
@@ -23,6 +23,7 @@
     "build:android:apk:release": "node scripts/build-android.mjs apk:release",
     "build:android:aab": "node scripts/build-android.mjs aab",
     "clean": "rm -rf dist dist-desktop dist-extension release server.js",
+    "test": "tsx --test tests/*.test.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

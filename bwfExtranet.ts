@@ -2087,12 +2087,12 @@ export async function fetchExtranetRankingBreakdown(
     parseExtranetRankingRow(rawPlayerData, cat.doubles)?.name ||
     'Player';
   const fallbackPts =
-    options.officialPoints ??
     parseLooseInt(rawPlayerData.points) ??
+    options.officialPoints ??
     0;
   const fallbackCount =
-    options.tournamentsCount ??
     parseLooseInt(rawPlayerData.tournaments) ??
+    options.tournamentsCount ??
     null;
 
   const parsed = parseExtranetRankingBreakdownResponse(

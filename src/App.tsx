@@ -347,7 +347,7 @@ export default function App() {
       const task = (async () => {
         try {
           const firstRes = await apiFetch(
-            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeTop=false&page=1&pageSize=100`,
+            `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeCompleted=true&includeTop=false&page=1&pageSize=100`,
             { cache: 'no-store' },
           );
           if (!firstRes.ok) return false;
@@ -361,7 +361,7 @@ export default function App() {
               Array.from({ length: totalPages - 1 }, (_, idx) => idx + 2).map(async (p) => {
                 try {
                   const res = await apiFetch(
-                    `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeTop=false&page=${p}&pageSize=100`,
+                    `/api/rankings?discipline=${encodeURIComponent(discipline)}&mode=live&onlyActive=true&includeCompleted=true&includeTop=false&page=${p}&pageSize=100`,
                     { cache: 'no-store' },
                   );
                   if (!res.ok) return [];
@@ -673,12 +673,11 @@ export default function App() {
           }
         }
 
-        // In Live mode on Web, immediately resolve exact BWF Extranet 52-week breakdowns for
-        // visible search matches or visible active players on the current page so their live
-        // totals (including Clause 2.2 expiries for <10-event players) are accurate right in the
-        // ranking table without needing to open the player dossier first.
+        // In Live & World modes on Web, immediately resolve exact BWF Extranet 52-week breakdowns for
+        // visible search matches, ongoing-week active players, and pending completed-week players so their
+        // totals are exact right in the ranking table without needing to open the player dossier first.
         if (
-          paramsObj.mode === 'live' &&
+          (paramsObj.mode === 'live' || paramsObj.mode === 'world') &&
           typedPayload.entries.length > 0 &&
           !isCapacitorNativeContext() &&
           !isChromeExtensionContext()
@@ -692,7 +691,8 @@ export default function App() {
                   (entry) =>
                     (entry.earnedThisWeek ?? 0) > 0 ||
                     (entry.expiringPoints ?? 0) > 0 ||
-                    Boolean(entry.liveActivity),
+                    Boolean(entry.liveActivity) ||
+                    Boolean(entry.previousWeekResult?.tournamentName),
                 )
           ).filter((entry) => !entry.hasExactBreakdown);
           if (visibleCandidates.length > 0) {
@@ -1238,22 +1238,26 @@ export default function App() {
         />
       )}
 
-      {selectedPlayer && (
-        <Suspense fallback={null}>
-          <PlayerDossierDrawer
-            entry={selectedPlayer}
-            discipline={activeDiscipline}
-            allEntries={combinedEntries}
-            isWatched={watchlistIds.has(selectedPlayer.id)}
-            isMobile={isMobile}
-            onClose={handleCloseDossier}
-            onToggleWatchlist={handleToggleWatchlist}
-            onCompareWithPlayer={handleCompareFromDossier}
-            onSelectRival={handleSelectRivalFromDossier}
-            onBreakdownSynced={handleBreakdownSynced}
-          />
-        </Suspense>
-      )}
+      {selectedPlayer && (() => {
+        const liveSelectedEntry =
+          combinedEntries.find((e) => e.id === selectedPlayer.id) ?? selectedPlayer;
+        return (
+          <Suspense fallback={null}>
+            <PlayerDossierDrawer
+              entry={liveSelectedEntry}
+              discipline={activeDiscipline}
+              allEntries={combinedEntries}
+              isWatched={watchlistIds.has(liveSelectedEntry.id)}
+              isMobile={isMobile}
+              onClose={handleCloseDossier}
+              onToggleWatchlist={handleToggleWatchlist}
+              onCompareWithPlayer={handleCompareFromDossier}
+              onSelectRival={handleSelectRivalFromDossier}
+              onBreakdownSynced={handleBreakdownSynced}
+            />
+          </Suspense>
+        );
+      })()}
     </div>
   );
 }

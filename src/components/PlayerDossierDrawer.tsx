@@ -266,6 +266,10 @@ export function PlayerDossierDrawer({
 
   const leader = allEntries[0] ?? null;
   const rankAbove = entry ? allEntries.find((e) => e.rank === entry.rank - 1) ?? null : null;
+  const displayPoints =
+    profile?.liveBreakdown && profile.liveBreakdown.livePoints > 0
+      ? profile.liveBreakdown.livePoints
+      : (entry?.points ?? 0);
 
   return (
     <dialog
@@ -378,7 +382,7 @@ export function PlayerDossierDrawer({
                 <div className="px-4 sm:px-6 py-3.5">
                   <p className="text-label text-[var(--text-muted)]">{t('dossier.rankingPoints')}</p>
                   <p className="mt-1 text-heading font-bold tabular-nums text-[var(--text-primary)]">
-                    {entry.points > 0 ? formatPoints(entry.points) : '-'}
+                    {displayPoints > 0 ? formatPoints(displayPoints) : '-'}
                   </p>
                 </div>
                 <div className="px-4 sm:px-6 py-3.5">
@@ -414,14 +418,14 @@ export function PlayerDossierDrawer({
               </div>
 
               {/* Ranking Gap Context */}
-              {entry.points > 0 && (
+              {displayPoints > 0 && (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 text-label text-[var(--text-secondary)]">
                   <div>
                     <span className="text-[var(--text-muted)]">{t('dossier.gapTo1')}</span>
                     <span className="font-semibold tabular-nums text-[var(--text-primary)]">
                       {leader && leader.rank !== entry.rank && leader.points > 0
                         ? t('dossier.gapPts', {
-                            points: formatPoints(Math.max(0, leader.points - entry.points)),
+                            points: formatPoints(Math.max(0, leader.points - displayPoints)),
                           })
                         : t('dossier.currentLeader')}
                     </span>
@@ -433,7 +437,7 @@ export function PlayerDossierDrawer({
                       </span>
                       <span className="font-semibold tabular-nums text-[var(--text-primary)]">
                         {t('dossier.ptsBehind', {
-                          points: formatPoints(Math.max(0, rankAbove.points - entry.points)),
+                          points: formatPoints(Math.max(0, rankAbove.points - displayPoints)),
                           name: rankAbove.name,
                         })}
                       </span>
