@@ -52,7 +52,7 @@ function resolveClientCacheTtl(method: string, path: string): number {
     if (path.includes('refresh=true')) return 0;
     if (path.startsWith('/api/tournaments/current-week')) return CLIENT_LIVE_TTL_MS;
     if (path.startsWith('/api/rankings')) {
-      return path.includes('mode=live') ? CLIENT_LIVE_TTL_MS : CLIENT_STATIC_TTL_MS;
+      return 0;
     }
     return 0;
   }
@@ -218,7 +218,10 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
       });
     }
 
-    return fetch(input, init);
+    const networkInit: RequestInit | undefined = isApiPath
+      ? { ...init, cache: 'no-store' }
+      : init;
+    return fetch(input, networkInit);
   };
 
   const response = await execute();

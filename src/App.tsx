@@ -29,11 +29,13 @@ import type {
   WorkspaceView,
 } from './types/rankings';
 import {
+  clearExtranetPlayerDataCache,
   fetchExtranetCurrentWeekDataset,
   fetchExtranetRankingBreakdown,
   fetchExtranetRankingsForDiscipline,
   fetchExtranetRankingsPage,
   getCachedExtranetPlayerData,
+  getLastExtranetFetchError,
 } from '../bwfExtranet';
 import {
   apiFetch,
@@ -90,7 +92,9 @@ export default function App() {
   const [currentWeekData, setCurrentWeekData] = useState<CurrentWeekResponse | null>(null);
   const [weekLoading, setWeekLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [currentError, setCurrentError] = useState<string | null>(null);
+  const manualRefreshingRef = useRef(false);
 
   const [selectedPlayer, setSelectedPlayer] = useState<RankedEntry | null>(null);
   const [compareIdsByDiscipline, setCompareIdsByDiscipline] = useState<
@@ -158,6 +162,7 @@ export default function App() {
   const extranetSyncInFlightRef = useRef<Promise<boolean> | null>(null);
   const extranetRankingsSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
   const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
+  const failedRankingSyncAttemptRef = useRef<Map<DisciplineCode, number>>(new Map());
   const activeDisciplineRef = useRef<DisciplineCode>(activeDiscipline);
   activeDisciplineRef.current = activeDiscipline;
   const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
@@ -401,13 +406,13 @@ export default function App() {
   const syncClientExtranetRankings = useCallback(
     async (
       discipline: DisciplineCode,
-      options: { force?: boolean; skipStage2?: boolean } = {},
+      options: { force?: boolean; skipStage2?: boolean; notifyOnStage1?: boolean } = {},
     ): Promise<boolean> => {
       if (isCapacitorNativeContext() || isChromeExtensionContext()) {
         return false;
       }
       const lastSyncedAt = syncedRankingDisciplinesRef.current.get(discipline) ?? 0;
-      if (!options.force && Date.now() - lastSyncedAt < 10 * 60 * 1000) {
+      if (!options.force && Date.now() - lastSyncedAt < 3 * 60 * 1000) {
         return false;
       }
       const existingInFlight = extranetRankingsSyncInFlightRef.current.get(discipline);
@@ -416,40 +421,94 @@ export default function App() {
       }
       const task = (async () => {
         try {
-          // Stage 1: Sync Top 500 immediately for fast first paint
+          // Stage 1a: Sync Page 1 (Top 100) FIRST for sub-second official BWF Extranet updates
+          // (so Tuesday official updates for Top-100 players appear immediately without waiting for 500+ rows).
           const payload = await fetchExtranetRankingsForDiscipline(discipline, {
-            targetCount: 500,
+            targetCount: 100,
             startPage: 1,
           });
-          if (!payload || payload.entries.length === 0) return false;
+          if (!payload || payload.entries.length === 0) {
+            failedRankingSyncAttemptRef.current.set(discipline, Date.now());
+            return false;
+          }
           const res = await apiFetch('/api/rankings/extranet-sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          if (!res.ok) return false;
+          if (!res.ok) {
+            failedRankingSyncAttemptRef.current.set(discipline, Date.now());
+            return false;
+          }
 
+          failedRankingSyncAttemptRef.current.delete(discipline);
           syncedRankingDisciplinesRef.current.set(discipline, Date.now());
+          invalidateApiCache('/api/rankings');
+          if (options.notifyOnStage1 !== false) {
+            scheduleSyncRefresh(true);
+          }
 
-          // Stage 2: Progressively load remaining official BWF Extranet pages (ranks 501-2500+)
-          // in background chunks so lower-ranked climbers gaining points this week are re-ranked accurately.
+          // If vue-rankingtable omitted publication_date, probe Rank #1's official 52-week breakdown
+          // in 1 lightweight call so Tuesday's official publication date is detected immediately.
+          if (!payload.asOfDate && payload.entries.length > 0) {
+            const leader = payload.entries[0];
+            const leaderRaw = getCachedExtranetPlayerData(
+              discipline,
+              leader.name,
+              leader.countryCode,
+            );
+            if (leaderRaw) {
+              void fetchExtranetRankingBreakdown(discipline, leaderRaw, {
+                name: leader.name,
+                officialPoints: leader.points,
+                tournamentsCount: leader.tournamentsCount ?? null,
+              })
+                .then(async (bd) => {
+                  if (!bd || bd.tournaments.length === 0) return;
+                  const bdRes = await apiFetch('/api/rankings/extranet-breakdowns-sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      discipline,
+                      items: [
+                        {
+                          name: bd.name,
+                          countryCode: leader.countryCode,
+                          officialPoints: bd.officialPoints || leader.points,
+                          tournamentsCount: bd.tournamentsCount ?? leader.tournamentsCount ?? null,
+                          tournaments: bd.tournaments,
+                        },
+                      ],
+                    }),
+                  });
+                  if (bdRes.ok && activeDisciplineRef.current === discipline) {
+                    scheduleSyncRefresh(true);
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+
+          // Stage 1b + Stage 2: Progressively merge ranks 101–500 (and 501–2500+ when !skipStage2)
+          // in the background so Refresh & initial paint stay snappy while full rankings still complete.
           if (
-            !options.skipStage2 &&
             payload.nextPage &&
             payload.lastPage &&
             payload.nextPage <= payload.lastPage
           ) {
             const initialNextPage = payload.nextPage;
             const knownPageKey = payload.pageKey;
+            const maxChunks = options.skipStage2 ? 1 : 5;
             void (async () => {
               let cursorPage: number | null = initialNextPage;
-              let safetyChunks = 0;
+              let chunkIndex = 0;
               let mergedAny = false;
-              while (cursorPage !== null && safetyChunks < 4) {
-                safetyChunks += 1;
+              while (cursorPage !== null && chunkIndex < maxChunks) {
+                const targetCount = chunkIndex === 0 ? 400 : 1000;
+                chunkIndex += 1;
                 try {
                   const chunk = await fetchExtranetRankingsForDiscipline(discipline, {
-                    targetCount: 1000,
+                    targetCount,
                     startPage: cursorPage,
                     pageKey: knownPageKey,
                   });
@@ -476,7 +535,9 @@ export default function App() {
           }
 
           return true;
-        } catch {
+        } catch (err) {
+          failedRankingSyncAttemptRef.current.set(discipline, Date.now());
+          console.warn('[ShuttleRank] BWF Extranet sync failed:', err);
           return false;
         }
       })().finally(() => {
@@ -566,6 +627,46 @@ export default function App() {
       setCurrentError(null);
 
       try {
+        // On Web, ensure official BWF Extranet Page 1 (Top 100) is synced before requesting
+        // /api/rankings so Live & Official World tabs only ever display authoritative BWF data.
+        let attemptedSyncThisCall = false;
+        const lastDisciplineSyncAt =
+          syncedRankingDisciplinesRef.current.get(paramsObj.discipline) ?? 0;
+        const disciplineNeedsSync =
+          lastDisciplineSyncAt === 0 || Date.now() - lastDisciplineSyncAt >= 3 * 60 * 1000;
+        if (
+          paramsObj.mode !== 'race' &&
+          !isCapacitorNativeContext() &&
+          !isChromeExtensionContext() &&
+          disciplineNeedsSync
+        ) {
+          const lastFailedAt = failedRankingSyncAttemptRef.current.get(paramsObj.discipline) ?? 0;
+          if (paramsObj.forceRefresh || Date.now() - lastFailedAt > 12_000) {
+            attemptedSyncThisCall = true;
+            let syncCompletedBeforeTimeout = false;
+            const syncPromise = syncClientExtranetRankings(paramsObj.discipline, {
+              force: Boolean(paramsObj.forceRefresh),
+              notifyOnStage1: false,
+            });
+            await Promise.race([
+              syncPromise.then(() => {
+                syncCompletedBeforeTimeout = true;
+              }),
+              new Promise<void>((resolve) => {
+                window.setTimeout(resolve, 8000);
+              }),
+            ]);
+            if (!syncCompletedBeforeTimeout) {
+              void syncPromise.then((ok) => {
+                if (ok && activeDisciplineRef.current === paramsObj.discipline) {
+                  scheduleSyncRefresh(true);
+                }
+              });
+            }
+            if (controller.signal.aborted) return;
+          }
+        }
+
         const params = new URLSearchParams({
           discipline: paramsObj.discipline,
           mode: paramsObj.mode,
@@ -579,22 +680,55 @@ export default function App() {
           ...(paramsObj.forceRefresh ? { refresh: 'true' } : {}),
         });
 
-        const response = await apiFetch(`/api/rankings?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        const rawText = await response.text();
-        let payload: Record<string, unknown> | null = null;
-        try {
-          payload = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-        } catch {
-          payload = null;
+        const loadRankingsOnce = async () => {
+          const res = await apiFetch(`/api/rankings?${params.toString()}`, {
+            signal: controller.signal,
+            ...(paramsObj.forceRefresh ? { cache: 'no-store' } : {}),
+          });
+          const text = await res.text();
+          let parsed: Record<string, unknown> | null = null;
+          try {
+            parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+          } catch {
+            parsed = null;
+          }
+          return { res, parsed };
+        };
+
+        let { res: response, parsed: payload } = await loadRankingsOnce();
+
+        // If the server restarted or lost its in-memory Extranet cache (503 BWF_EXTRANET_UNAVAILABLE),
+        // force one fresh client->server Extranet sync and immediately re-query /api/rankings.
+        if (
+          response.status === 503 &&
+          payload?.code === 'BWF_EXTRANET_UNAVAILABLE' &&
+          !attemptedSyncThisCall &&
+          paramsObj.mode !== 'race' &&
+          !isCapacitorNativeContext() &&
+          !isChromeExtensionContext()
+        ) {
+          syncedRankingDisciplinesRef.current.delete(paramsObj.discipline);
+          const reSynced = await syncClientExtranetRankings(paramsObj.discipline, {
+            force: true,
+            notifyOnStage1: false,
+          });
+          if (controller.signal.aborted) return;
+          if (reSynced) {
+            invalidateApiCache('/api/rankings');
+            ({ res: response, parsed: payload } = await loadRankingsOnce());
+          }
         }
 
         if (!response.ok || !payload) {
-          const msg =
+          const extranetDetail = getLastExtranetFetchError();
+          const baseMsg =
             typeof payload?.error === 'string' && payload.error.trim()
               ? payload.error
               : `Rankings service returned HTTP ${response.status}. Please retry in a moment.`;
+          const msg =
+            payload?.code === 'BWF_EXTRANET_UNAVAILABLE' && extranetDetail
+              ? `${baseMsg} (${extranetDetail}). If BWF Cloudflare is blocking requests inside an embedded preview, try opening the app in a full browser tab.`
+              : baseMsg;
           throw new Error(msg);
         }
 
@@ -602,8 +736,8 @@ export default function App() {
         setCurrentData(typedPayload);
 
         // Server-freshness gated Extranet rankings & breakdowns sync:
-        // Only push official BWF Extranet rankings from the browser when the Cloud Run instance
-        // does not already have fresh cached rankings for this discipline.
+        // Whenever the server does not hold fresh Extranet rankings (e.g. cold start or server
+        // restart), force a fresh client->server sync (throttled only after recent failures).
         if (
           paramsObj.mode !== 'race' &&
           !isCapacitorNativeContext() &&
@@ -611,19 +745,24 @@ export default function App() {
         ) {
           const syncStatus = typedPayload.extranetSyncStatus;
           if (syncStatus && !syncStatus.rankingsFresh) {
-            void syncClientExtranetRankings(paramsObj.discipline, {
-              skipStage2: syncStatus.rankingsComplete,
-            }).then(async (synced) => {
-              if (synced && !controller.signal.aborted) {
-                scheduleSyncRefresh(true);
-              }
-              if (paramsObj.mode === 'live' && !controller.signal.aborted) {
-                const bdSynced = await syncActiveExtranetBreakdowns(paramsObj.discipline);
-                if (bdSynced && !controller.signal.aborted) {
+            syncedRankingDisciplinesRef.current.delete(paramsObj.discipline);
+            const lastFailedAt = failedRankingSyncAttemptRef.current.get(paramsObj.discipline) ?? 0;
+            if (Date.now() - lastFailedAt > 12_000) {
+              void syncClientExtranetRankings(paramsObj.discipline, {
+                force: true,
+                skipStage2: syncStatus.rankingsComplete,
+              }).then(async (synced) => {
+                if (synced && activeDisciplineRef.current === paramsObj.discipline) {
                   scheduleSyncRefresh(true);
                 }
-              }
-            });
+                if (paramsObj.mode === 'live' && activeDisciplineRef.current === paramsObj.discipline) {
+                  const bdSynced = await syncActiveExtranetBreakdowns(paramsObj.discipline);
+                  if (bdSynced && activeDisciplineRef.current === paramsObj.discipline) {
+                    scheduleSyncRefresh(true);
+                  }
+                }
+              });
+            }
           } else if (syncStatus?.rankingsFresh) {
             syncedRankingDisciplinesRef.current.set(paramsObj.discipline, Date.now());
           }
@@ -724,10 +863,11 @@ export default function App() {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        setCurrentData(null);
         setCurrentError(
           err instanceof Error
             ? err.message
-            : 'Unable to retrieve live BWF rankings.',
+            : 'Unable to retrieve official BWF rankings.',
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -920,27 +1060,70 @@ export default function App() {
   }, [scheduleSyncRefresh]);
 
   const handleRefresh = useCallback(() => {
-    void (async () => {
-      invalidateApiCache();
-      await Promise.all([
-        syncClientExtranet(),
-        syncClientExtranetRankings(activeDiscipline, { force: true }),
-      ]);
-      await syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
-      invalidateApiCache();
-      fetchCurrentWeekTournaments(true);
-      fetchRankings({
-        discipline: activeDiscipline,
-        mode: rankingMode,
-        page,
-        pageSize,
-        search: debouncedSearch,
-        country: countryFilter,
-        onlyActive,
-        sortBy: sortField,
-        sortDir: sortDirection,
-        forceRefresh: true,
+    if (manualRefreshingRef.current) return;
+    manualRefreshingRef.current = true;
+    setIsManualRefreshing(true);
+    invalidateApiCache();
+
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, ms);
       });
+
+    void (async () => {
+      try {
+        failedRankingSyncAttemptRef.current.delete(activeDiscipline);
+        syncedRankingDisciplinesRef.current.delete(activeDiscipline);
+        clearExtranetPlayerDataCache(activeDiscipline);
+        const bdPrefix = `${activeDiscipline}:`;
+        for (const key of syncedBreakdownKeysRef.current) {
+          if (key.startsWith(bdPrefix)) syncedBreakdownKeysRef.current.delete(key);
+        }
+        // Bound the client->server Extranet sync so Refresh responds within seconds rather than
+        // blocking on dozens of individual breakdown requests; breakdowns stream in right after.
+        let rankingsSyncDone = false;
+        const rankingsSyncPromise = syncClientExtranetRankings(activeDiscipline, {
+          force: true,
+          notifyOnStage1: false,
+        });
+        await Promise.all([
+          Promise.race([
+            rankingsSyncPromise.then(() => {
+              rankingsSyncDone = true;
+            }),
+            sleep(6000),
+          ]),
+          Promise.race([syncClientExtranet(), sleep(6000)]),
+        ]);
+        if (!rankingsSyncDone) {
+          void rankingsSyncPromise.then((ok) => {
+            if (ok && activeDisciplineRef.current === activeDiscipline) {
+              scheduleSyncRefresh(true);
+            }
+          });
+        }
+        invalidateApiCache();
+        await Promise.all([
+          fetchCurrentWeekTournaments(true),
+          fetchRankings({
+            discipline: activeDiscipline,
+            mode: rankingMode,
+            page,
+            pageSize,
+            search: debouncedSearch,
+            country: countryFilter,
+            onlyActive,
+            sortBy: sortField,
+            sortDir: sortDirection,
+            forceRefresh: true,
+          }),
+        ]);
+      } finally {
+        manualRefreshingRef.current = false;
+        setIsManualRefreshing(false);
+      }
+      // Refresh exact 52-week breakdowns non-blocking in the background (updates UI via scheduleSyncRefresh)
+      void syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
     })();
   }, [
     activeDiscipline,
@@ -1047,7 +1230,7 @@ export default function App() {
           activeDiscipline={activeDiscipline}
           rankingMode={rankingMode}
           activeView={activeView}
-          isRefreshing={isLoading}
+          isRefreshing={isLoading || isManualRefreshing}
           isMobile={isMobile}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onRefresh={handleRefresh}

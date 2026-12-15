@@ -30,6 +30,7 @@ import {
 import {
   fetchExtranetRankingBreakdown,
   fetchExtranetRankingsPage,
+  getCachedExtranetOfficialPoints,
   getCachedExtranetPlayerData,
 } from '../../bwfExtranet';
 
@@ -158,11 +159,13 @@ export function PlayerDossierDrawer({
           }>;
         } | null = null;
 
+        let extranetRowOfficialPoints = 0;
+
         if (!isCapacitorNativeContext() && !isChromeExtensionContext()) {
           const bdController = new AbortController();
           const onOuterAbort = () => bdController.abort();
           controller.signal.addEventListener('abort', onOuterAbort, { once: true });
-          const bdTimeout = window.setTimeout(() => bdController.abort(), 6000);
+          const bdTimeout = window.setTimeout(() => bdController.abort(), 12000);
           try {
             let rawPlayerData = getCachedExtranetPlayerData(
               discipline,
@@ -182,10 +185,18 @@ export function PlayerDossierDrawer({
                 currentEntry.countryCode,
               );
             }
+            extranetRowOfficialPoints = getCachedExtranetOfficialPoints(
+              discipline,
+              entryName,
+              currentEntry.countryCode,
+            );
             if (rawPlayerData && !bdController.signal.aborted) {
               const bd = await fetchExtranetRankingBreakdown(discipline, rawPlayerData, {
                 name: entryName,
-                officialPoints: currentEntry.officialPoints ?? currentEntry.points,
+                officialPoints:
+                  extranetRowOfficialPoints > 0
+                    ? extranetRowOfficialPoints
+                    : (currentEntry.officialPoints ?? currentEntry.points),
                 tournamentsCount: currentEntry.tournamentsCount ?? null,
                 signal: bdController.signal,
               });
@@ -207,6 +218,13 @@ export function PlayerDossierDrawer({
 
         if (controller.signal.aborted) return;
 
+        const resolvedOfficialPoints =
+          extranetBreakdown && extranetBreakdown.officialPoints > 0
+            ? extranetBreakdown.officialPoints
+            : extranetRowOfficialPoints > 0
+              ? extranetRowOfficialPoints
+              : (currentEntry.officialPoints ?? currentEntry.points);
+
         const res = await apiFetch('/api/player-profile', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -216,8 +234,13 @@ export function PlayerDossierDrawer({
             discipline,
             countryCode: currentEntry.countryCode,
             countryName: currentEntry.countryName,
-            officialPoints: currentEntry.officialPoints ?? currentEntry.points,
-            points: currentEntry.points,
+            officialPoints: resolvedOfficialPoints,
+            points:
+              extranetBreakdown && extranetBreakdown.officialPoints > 0
+                ? extranetBreakdown.officialPoints
+                : extranetRowOfficialPoints > 0
+                  ? extranetRowOfficialPoints
+                  : currentEntry.points,
             ...(extranetBreakdown ? { extranetBreakdown } : {}),
           }),
         });
@@ -240,7 +263,9 @@ export function PlayerDossierDrawer({
         if (
           extranetBreakdown &&
           data.liveBreakdown &&
-          data.liveBreakdown.livePoints !== currentEntry.points
+          (data.liveBreakdown.livePoints !== currentEntry.points ||
+            data.liveBreakdown.officialPoints !==
+              (currentEntry.officialPoints ?? currentEntry.points))
         ) {
           onBreakdownSyncedRef.current?.();
         }

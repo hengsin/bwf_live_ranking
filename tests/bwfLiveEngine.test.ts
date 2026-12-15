@@ -9,22 +9,40 @@ import {
   buildPlayerLivePointsBreakdown,
   classifyBwfGrade,
   computeLiveProjectionForEntry,
+  detectOfficialReleaseFromBreakdownDates,
+  detectOfficialReleaseFromExtranet,
   evaluateDisciplineProgress,
+  fetchSinglePlayerFloorWithBreakdown,
   getBwfPointsTableRows,
   getBwfSpecMeta,
   getCurrentTournamentWeekWindow,
+  getOfficialRankingsAsOfDate,
   getOlympicMedalPoints,
   getPointsForFinish,
   getWtfStagePoints,
   inspectFloorExpiringForWeek,
   isBwf2027RulesEffective,
+  getExtranetPlayerFloor,
+  ingestExtranetPlayerBreakdown,
   isPriorTournamentExpiringThisWeek,
+  isProgressAlreadyInOfficialFloor,
+  setOfficialRankingsAsOfDate,
   type CurrentWeekTournament,
   type ExpiringResult,
   type ParsedMatch,
   type PlayerFloorResult,
   type PlayerTournamentProgress,
 } from '../bwfLiveEngine';
+import {
+  parseExtranetRankingBreakdownResponse,
+  parseExtranetRankingTableResponse,
+} from '../bwfExtranet';
+import {
+  handleCompare,
+  handlePlayerProfile,
+  handleRankings,
+  ingestExtranetRankingsPayload,
+} from '../bwfApiCore';
 
 function makeWtfTournament(status: CurrentWeekTournament['status'] = 'Completed'): CurrentWeekTournament {
   return {
@@ -1297,5 +1315,425 @@ describe('Pre-Tuesday BWF Official vs Live Points separation', () => {
     assert.equal(breakdown.projectedDelta, 4000);
   });
 });
+
+describe('Tuesday official BWF publication consistency & no WTF double-counting (Anders Antonsen 93,405 regression)', () => {
+  const antonsenDec15Floor = buildFloorResultFromExtranetBreakdown(93405, 16, [
+    { tournament: 'BWF World Tour Finals 2026', date: '2026-12-13', round: 'W', points: 14000, counted: true },
+    { tournament: 'Indonesia Open 2026', date: '2026-06-07', round: 'RU', points: 10200, counted: true },
+    { tournament: 'All England Open 2026', date: '2026-03-15', round: 'SF', points: 9500, counted: true },
+    { tournament: 'Malaysia Open 2026', date: '2026-01-11', round: 'SF', points: 9500, counted: true },
+    { tournament: 'Denmark Open 2026', date: '2026-10-18', round: 'RU', points: 9350, counted: true },
+    { tournament: 'Japan Open 2026', date: '2026-07-19', round: 'SF', points: 7700, counted: true },
+    { tournament: 'French Open 2026', date: '2026-10-25', round: 'SF', points: 7700, counted: true },
+    { tournament: 'Thomas Cup 2026', date: '2026-05-03', round: 'Team', points: 9555, counted: true },
+    { tournament: 'World Championships 2026', date: '2026-08-23', round: 'QF', points: 8200, counted: true },
+    { tournament: 'Singapore Open 2026', date: '2026-05-31', round: 'SF', points: 7700, counted: true },
+    { tournament: 'China Masters 2026', date: '2026-09-20', round: 'QF', points: 6050, counted: false },
+  ]);
+
+  const antonsenWtf2026: PlayerTournamentProgress = {
+    competitorName: 'Anders Antonsen',
+    normalizedKey: 'andersantonsen',
+    tokenKey: 'anders antonsen',
+    countryName: 'DEN',
+    discipline: 'MS',
+    tournamentId: 'wtf-2026',
+    tournamentName: 'BWF World Tour Finals 2026',
+    gradeCode: 'G2L1',
+    gradeLabel: 'BWF World Tour Finals',
+    finishIndex: 0,
+    roundLabel: 'Champion',
+    status: 'Champion',
+    earnedPoints: 14000,
+    matchesWon: 5,
+    matchesLost: 0,
+    isStillInTournament: false,
+    nextRoundLabel: null,
+    nextMatchPoints: null,
+    maxTournamentPoints: 14000,
+    resultUrl: 'https://en.wikipedia.org/wiki/2026_BWF_World_Tour_Finals',
+    bwfResultsUrl: 'https://bwfworldtourfinals.bwfbadminton.com/',
+  };
+
+  it('never double-counts BWF World Tour Finals 2026 once Dec 15 official breakdown already includes it (93,405 not 99,705)', () => {
+    assert.equal(isProgressAlreadyInOfficialFloor(antonsenWtf2026, antonsenDec15Floor, '2026-12-07'), true);
+
+    const wtf2025Expiring: ExpiringResult = {
+      competitorName: 'Anders Antonsen',
+      normalizedKey: 'andersantonsen',
+      tokenKey: 'anders antonsen',
+      discipline: 'MS',
+      tournamentName: '2025 BWF World Tour Finals',
+      expiringPoints: 8900,
+      lastYearFinish: 'Defending Group 3rd',
+      resultUrl: 'https://en.wikipedia.org/wiki/2025_BWF_World_Tour_Finals',
+    };
+
+    // Even if the stale Week 50 tournament list (2026-12-07) is passed alongside Dec 15 official points (93,405),
+    // computeLiveProjectionForEntry and buildPlayerLivePointsBreakdown MUST NOT add +6,300 again (= 99,705).
+    const proj = computeLiveProjectionForEntry(
+      {
+        id: 'ms-anders-antonsen',
+        rank: 3,
+        name: 'Anders Antonsen',
+        countryCode: 'DEN',
+        points: 93405,
+        tournamentsCount: 16,
+        exactTenthBest: antonsenDec15Floor.tenthBestFloor,
+        exactEleventhBest: antonsenDec15Floor.eleventhBestFloor,
+        floorData: antonsenDec15Floor,
+        weekStart: '2026-12-07',
+        activeTournamentNames: ['BWF World Tour Finals 2026'],
+      },
+      [antonsenWtf2026],
+      [wtf2025Expiring],
+    );
+
+    assert.equal(proj.officialPoints, 93405);
+    assert.equal(proj.projectedPoints, 93405);
+    assert.equal(proj.projectedDelta, 0);
+    assert.equal(proj.earnedThisWeek, 0);
+    assert.equal(proj.expiringPoints, 0);
+    assert.equal(proj.liveActivity, null);
+
+    const breakdown = buildPlayerLivePointsBreakdown({
+      officialPoints: 93405,
+      tournamentsCount: 16,
+      floorData: antonsenDec15Floor,
+      projection: proj,
+      matchedProgress: antonsenWtf2026,
+      matchedExpiring: wtf2025Expiring,
+      weekDisplay: 'Mon, Dec 7 – Sun, Dec 13, 2026',
+      weekStart: '2026-12-07',
+      weekEnd: '2026-12-13',
+      activeTournamentNames: ['BWF World Tour Finals 2026'],
+    });
+    assert.equal(breakdown.officialPoints, 93405);
+    assert.equal(breakdown.livePoints, 93405);
+    assert.equal(breakdown.projectedDelta, 0);
+    assert.equal(
+      breakdown.items.filter((i) => /world tour finals 2026/i.test(i.tournament)).length,
+      1,
+    );
+  });
+
+  it('returns false from isProgressAlreadyInOfficialFloor when only the 2025 edition is in the official floor', () => {
+    const floorWith2025Only = buildFloorResultFromExtranetBreakdown(88305, 16, [
+      { tournament: 'BWF World Tour Finals 2025', date: '2025-12-21', round: 'Group 3rd', points: 8900, counted: true },
+      { tournament: 'Indonesia Open 2026', date: '2026-06-07', round: 'RU', points: 10200, counted: true },
+      { tournament: 'All England Open 2026', date: '2026-03-15', round: 'SF', points: 9500, counted: true },
+      { tournament: 'Malaysia Open 2026', date: '2026-01-11', round: 'SF', points: 9500, counted: true },
+      { tournament: 'Denmark Open 2026', date: '2026-10-18', round: 'RU', points: 9350, counted: true },
+      { tournament: 'Japan Open 2026', date: '2026-07-19', round: 'SF', points: 7700, counted: true },
+      { tournament: 'French Open 2026', date: '2026-10-25', round: 'SF', points: 7700, counted: true },
+      { tournament: 'Thomas Cup 2026', date: '2026-05-03', round: 'Team', points: 9555, counted: true },
+      { tournament: 'World Championships 2026', date: '2026-08-23', round: 'QF', points: 8200, counted: true },
+      { tournament: 'Singapore Open 2026', date: '2026-05-31', round: 'SF', points: 7700, counted: true },
+    ]);
+
+    assert.equal(isProgressAlreadyInOfficialFloor(antonsenWtf2026, floorWith2025Only, '2026-12-07'), false);
+  });
+
+  it('detects Tuesday official BWF Extranet publication even when publication date is omitted and BadmintonPeople lags on Dec 8', () => {
+    const tuesdayPendingWindow = {
+      weekStart: '2026-12-07',
+      weekEnd: '2026-12-13',
+      calendarWeekStart: '2026-12-14',
+      todayIso: '2026-12-15',
+    };
+    const mondayPendingWindow = {
+      ...tuesdayPendingWindow,
+      todayIso: '2026-12-14',
+    };
+
+    const bpDec8Entries = [
+      { name: 'Shi Yu Qi', countryCode: 'CHN', points: 105215 },
+      { name: 'Kunlavut Vitidsarn', countryCode: 'THA', points: 96380 },
+      { name: 'Anders Antonsen', countryCode: 'DEN', points: 88305 },
+      { name: 'Jonatan Christie', countryCode: 'INA', points: 84210 },
+      { name: 'Li Shi Feng', countryCode: 'CHN', points: 81400 },
+      { name: 'Chou Tien Chen', countryCode: 'TPE', points: 76500 },
+    ];
+    const extranetDec15Entries = [
+      { name: 'Shi Yu Qi', countryCode: 'CHN', points: 108215 },
+      { name: 'Kunlavut Vitidsarn', countryCode: 'THA', points: 96380 },
+      { name: 'Anders Antonsen', countryCode: 'DEN', points: 93405 },
+      { name: 'Jonatan Christie', countryCode: 'INA', points: 87910 },
+      { name: 'Li Shi Feng', countryCode: 'CHN', points: 81400 },
+      { name: 'Chou Tien Chen', countryCode: 'TPE', points: 76500 },
+    ];
+
+    // On Tuesday Dec 15, >= 3 top players diverge from Dec 8 BadmintonPeople -> detects '2026-12-15'
+    assert.equal(
+      detectOfficialReleaseFromExtranet({
+        window: tuesdayPendingWindow,
+        extranetAsOfDate: null,
+        extranetEntries: extranetDec15Entries,
+        bpAsOfDate: '2026-12-08',
+        bpEntries: bpDec8Entries,
+      }),
+      '2026-12-15',
+    );
+
+    // On Monday Dec 14, must NOT infer early publication
+    assert.equal(
+      detectOfficialReleaseFromExtranet({
+        window: mondayPendingWindow,
+        extranetAsOfDate: null,
+        extranetEntries: extranetDec15Entries,
+        bpAsOfDate: '2026-12-08',
+        bpEntries: bpDec8Entries,
+      }),
+      null,
+    );
+
+    // When Extranet and BadmintonPeople points match (BWF hasn't published yet on Tuesday), returns null
+    assert.equal(
+      detectOfficialReleaseFromExtranet({
+        window: tuesdayPendingWindow,
+        extranetAsOfDate: null,
+        extranetEntries: bpDec8Entries,
+        bpAsOfDate: '2026-12-08',
+        bpEntries: bpDec8Entries,
+      }),
+      null,
+    );
+
+    // Breakdown date detector: Tuesday breakdown containing 2026-12-13 proves Dec 15 is published
+    assert.equal(
+      detectOfficialReleaseFromBreakdownDates(
+        [{ date: '2026-12-13' }, { date: '2026-10-18' }],
+        tuesdayPendingWindow,
+      ),
+      '2026-12-15',
+    );
+    assert.equal(
+      detectOfficialReleaseFromBreakdownDates(
+        [{ date: '2026-12-13' }, { date: '2026-10-18' }],
+        mondayPendingWindow,
+      ),
+      null,
+    );
+  });
+
+  it('keeps setOfficialRankingsAsOfDate monotonic so lagging BadmintonPeople never rolls back a newer BWF publication date', () => {
+    setOfficialRankingsAsOfDate('2026-12-15');
+    assert.equal(getOfficialRankingsAsOfDate(), '2026-12-15');
+
+    // Lagging BadmintonPeople reporting Dec 8 MUST NOT overwrite Dec 15
+    setOfficialRankingsAsOfDate('2026-12-08');
+    assert.equal(getOfficialRankingsAsOfDate(), '2026-12-15');
+  });
+
+  it('derives exact official points (93,405) from BWF Extranet breakdown counted rows even when fallbackOfficialPoints is 0', () => {
+    const rawExtranetResponse = {
+      results: [
+        { tournament_name: 'HSBC BWF World Tour Finals 2026', date: '2026-12-13', result: '1', points: 14000, ranking_calc: 1 },
+        { tournament_name: 'Indonesia Open 2026', date: '2026-06-07', result: '2', points: 10200, ranking_calc: 1 },
+        { tournament_name: 'All England Open 2026', date: '2026-03-15', result: '3/4', points: 9500, ranking_calc: 1 },
+        { tournament_name: 'Malaysia Open 2026', date: '2026-01-11', result: '3/4', points: 9500, ranking_calc: 1 },
+        { tournament_name: 'Denmark Open 2026', date: '2026-10-18', result: '2', points: 9350, ranking_calc: 1 },
+        { tournament_name: 'Thomas Cup 2026', date: '2026-05-03', result: 'Team', points: 9555, ranking_calc: 1 },
+        { tournament_name: 'World Championships 2026', date: '2026-08-23', result: '5/8', points: 8200, ranking_calc: 1 },
+        { tournament_name: 'Japan Open 2026', date: '2026-07-19', result: '3/4', points: 7700, ranking_calc: 1 },
+        { tournament_name: 'French Open 2026', date: '2026-10-25', result: '3/4', points: 7700, ranking_calc: 1 },
+        { tournament_name: 'Singapore Open 2026', date: '2026-05-31', result: '3/4', points: 7700, ranking_calc: 1 },
+        { tournament_name: 'Korea Open 2026', date: '2026-09-27', result: '5/8', points: 5040, ranking_calc: 0 },
+      ],
+    };
+
+    const parsed = parseExtranetRankingBreakdownResponse(
+      rawExtranetResponse,
+      'MS',
+      'Anders Antonsen',
+      0,
+      11,
+    );
+
+    assert.equal(parsed.officialPoints, 93405);
+    assert.equal(parsed.tournaments.length, 11);
+    assert.equal(parsed.tournaments.filter((t) => t.counted === true).length, 10);
+  });
+
+  it('never falls back to BadmintonPeople scraping when computing player 52-week floors', async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      throw new Error(`Unexpected network fetch during floor calculation: ${String(input)}`);
+    }) as typeof fetch;
+
+    try {
+      const floor = await fetchSinglePlayerFloorWithBreakdown(
+        {
+          entryId: 'ms-no-bp-test-player',
+          name: 'Unindexed Test Player',
+          countryCode: 'DEN',
+          discipline: 'MS',
+          officialPoints: 93405,
+          tournamentsCount: 16,
+          profileSlug: '/anders-antonsen/',
+        },
+        '2026-12-14',
+      );
+
+      assert.equal(floor.source, 'heuristic');
+      assert.equal(
+        requestedUrls.filter((u) => u.toLowerCase().includes('badmintonpeople')).length,
+        0,
+      );
+      assert.equal(requestedUrls.length, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('Strict BWF Extranet official data (no Wikipedia / third-party fallback)', () => {
+  it('fails closed with HTTP 503 BWF_EXTRANET_UNAVAILABLE when BWF Extranet is unavailable instead of returning stale Wikipedia data', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Simulated BWF Extranet 403 / offline');
+    }) as typeof fetch;
+
+    try {
+      const worldRes = await handleRankings({ discipline: 'WD', mode: 'world', page: 1, pageSize: 25 });
+      assert.equal(worldRes.status, 503);
+      assert.equal((worldRes.data as Record<string, unknown>).code, 'BWF_EXTRANET_UNAVAILABLE');
+
+      const liveRes = await handleRankings({ discipline: 'WD', mode: 'live', page: 1, pageSize: 25 });
+      assert.equal(liveRes.status, 503);
+      assert.equal((liveRes.data as Record<string, unknown>).code, 'BWF_EXTRANET_UNAVAILABLE');
+
+      const compareRes = await handleCompare({ discipline: 'WD', playerA: 'Pair A', playerB: 'Pair B' });
+      assert.equal(compareRes.status, 503);
+      assert.equal((compareRes.data as Record<string, unknown>).code, 'BWF_EXTRANET_UNAVAILABLE');
+
+      const profileRes = await handlePlayerProfile({
+        discipline: 'WD',
+        name: 'Unindexed Pair',
+        countryCode: 'MAS',
+      });
+      assert.equal(profileRes.status, 503);
+      assert.equal((profileRes.data as Record<string, unknown>).code, 'BWF_EXTRANET_UNAVAILABLE');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('returns exact official BWF Extranet points (Anders Antonsen 93,405) with zero Wikipedia/BadmintonPeople sources once synced', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Offline test environment — must use synced Extranet cache only');
+    }) as typeof fetch;
+
+    try {
+      const ingest = ingestExtranetRankingsPayload({
+        discipline: 'MS',
+        mode: 'replace',
+        totalCount: 2,
+        asOfDate: '2026-12-15',
+        weekLabel: 'BWF Official · Dec 15, 2026',
+        entries: [
+          {
+            rank: 1,
+            previousRank: 2,
+            rankChange: 1,
+            name: 'Anders ANTONSEN',
+            countryCode: 'DEN',
+            points: 93405,
+            tournamentsCount: 16,
+            playerId: '91554',
+          },
+          {
+            rank: 2,
+            previousRank: 1,
+            rankChange: -1,
+            name: 'Kunlavut VITIDSARN',
+            countryCode: 'THA',
+            points: 91585,
+            tournamentsCount: 18,
+            playerId: '64032',
+          },
+        ],
+      });
+      assert.equal(ingest.accepted, true);
+
+      const worldRes = await handleRankings({ discipline: 'MS', mode: 'world', page: 1, pageSize: 25 });
+      assert.equal(worldRes.status, 200);
+      const body = worldRes.data as {
+        entries: Array<{ name: string; points: number; rank: number }>;
+        sources: Array<{ name: string; url: string }>;
+      };
+      assert.equal(body.entries.length, 2);
+      assert.equal(body.entries[0].rank, 1);
+      assert.equal(body.entries[0].points, 93405);
+      assert.equal(
+        body.sources.some((s) => /wikipedia|badmintonpeople|badonavi/i.test(`${s.name} ${s.url}`)),
+        false,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('purges stale cached breakdowns when fresh official BWF Extranet points replace prior totals and parses human publication dates', () => {
+    // Seed an older Dec 8 MS snapshot and cached breakdown (88,305)
+    ingestExtranetRankingsPayload({
+      discipline: 'MS',
+      mode: 'replace',
+      totalCount: 1,
+      asOfDate: '2026-12-08',
+      entries: [
+        { rank: 3, previousRank: 3, rankChange: 0, name: 'Anders ANTONSEN', countryCode: 'DEN', points: 88305 },
+      ],
+    });
+    ingestExtranetPlayerBreakdown({
+      discipline: 'MS',
+      name: 'Anders ANTONSEN',
+      countryCode: 'DEN',
+      officialPoints: 88305,
+      tournamentsCount: 18,
+      tournaments: [
+        { tournament: 'BWF World Tour Finals 2025', date: '2025-12-21', round: 'Group 3rd', points: 8900, counted: true },
+      ],
+    });
+    assert.ok(getExtranetPlayerFloor('MS', 'Anders ANTONSEN', 'DEN'));
+
+    // Replace with fresh Dec 15 official BWF Extranet points (93,405) -> stale breakdown must be purged
+    ingestExtranetRankingsPayload({
+      discipline: 'MS',
+      mode: 'replace',
+      totalCount: 1,
+      asOfDate: '2026-12-15',
+      entries: [
+        { rank: 1, previousRank: 3, rankChange: 2, name: 'Anders ANTONSEN', countryCode: 'DEN', points: 93405 },
+      ],
+    });
+    assert.equal(getExtranetPlayerFloor('MS', 'Anders ANTONSEN', 'DEN'), null);
+
+    // Human-formatted publication date in Extranet response parses cleanly to ISO YYYY-MM-DD
+    const parsedTable = parseExtranetRankingTableResponse(
+      {
+        publication: { date: '15 December 2026', name: 'BWF World Rankings · 15 December 2026' },
+        results: {
+          data: [
+            { rank: 1, rank_previous: 3, player1_name: 'Anders ANTONSEN', country_code: 'DEN', points: 93405 },
+          ],
+          total: 1,
+          last_page: 1,
+        },
+      },
+      'MS',
+      1,
+      100,
+    );
+    assert.equal(parsedTable.asOfDate, '2026-12-15');
+    assert.equal(parsedTable.entries[0]?.points, 93405);
+  });
+});
+
+
+
 
 

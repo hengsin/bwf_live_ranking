@@ -158,10 +158,16 @@ export function isChromiumClientRuntime(): boolean {
   );
 }
 
+let lastExtranetFetchError: string | null = null;
+
+export function getLastExtranetFetchError(): string | null {
+  return lastExtranetFetchError;
+}
+
 /**
  * Fetches a BWF Extranet JSON endpoint using the WebView/Chromium network stack.
  */
-export function bwfExtranetFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function bwfExtranetFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
@@ -169,9 +175,49 @@ export function bwfExtranetFetch(url: string, init: RequestInit = {}): Promise<R
   if (isCapacitorNativeRuntime() && !headers.has('User-Agent')) {
     headers.set('User-Agent', BWF_BROWSER_USER_AGENT);
   }
-  const reqInit: RequestInit = { ...init, headers };
+  const isBrowserFetch = isChromiumClientRuntime() && !isCapacitorNativeRuntime();
+  const reqInit: RequestInit = {
+    ...init,
+    headers,
+    ...(isBrowserFetch && !init.cache ? { cache: 'no-store' } : {}),
+    ...(isBrowserFetch && !init.referrerPolicy ? { referrerPolicy: 'no-referrer' } : {}),
+  };
   const webViewFetch = getWebViewFetch();
-  return webViewFetch ? webViewFetch(url, reqInit) : fetch(url, reqInit);
+  if (webViewFetch) {
+    return webViewFetch(url, reqInit);
+  }
+
+  try {
+    const res = await fetch(url, reqInit);
+    if (
+      isBrowserFetch &&
+      res.status === 403 &&
+      !init.credentials &&
+      !init.signal?.aborted
+    ) {
+      try {
+        const withCreds = await fetch(url, { ...reqInit, credentials: 'include' });
+        if (withCreds.ok) return withCreds;
+      } catch {
+        // Ignore credentialed retry CORS failure and return original response
+      }
+    }
+    return res;
+  } catch (err) {
+    if (
+      isBrowserFetch &&
+      !init.credentials &&
+      !init.signal?.aborted &&
+      !(err instanceof DOMException && err.name === 'AbortError')
+    ) {
+      try {
+        return await fetch(url, { ...reqInit, credentials: 'include' });
+      } catch {
+        // Rethrow original error below
+      }
+    }
+    throw err;
+  }
 }
 
 function normalizeWhitespace(value: string | null | undefined): string {
@@ -180,8 +226,17 @@ function normalizeWhitespace(value: string | null | undefined): string {
 
 function extractIsoDate(value: string | null | undefined): string {
   if (!value) return '';
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
-  return m ? m[1] : '';
+  const trimmed = value.trim();
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  if (m) return m[1];
+  // Parse human-readable BWF dates such as "15 December 2026" or "Dec 15, 2026"
+  if (/[a-zA-Z]{3}/.test(trimmed) && /\b20\d{2}\b/.test(trimmed)) {
+    const parsed = Date.parse(trimmed.includes('UTC') || trimmed.includes('GMT') ? trimmed : `${trimmed} UTC`);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed).toISOString().slice(0, 10);
+    }
+  }
+  return '';
 }
 
 function datesOverlap(startA: string, endA: string, startB: string, endB: string): boolean {
@@ -211,9 +266,12 @@ function getIsoDateRange(startIso: string, endIso: string): string[] {
 let latestExtranetOfficialAsOfDate: string | null = null;
 
 export function setExtranetOfficialRankingsDate(asOfDate: string | null | undefined): void {
-  if (typeof asOfDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate.trim())) {
-    latestExtranetOfficialAsOfDate = asOfDate.trim();
-  }
+  if (typeof asOfDate !== 'string') return;
+  const trimmed = asOfDate.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return;
+  // Never allow a lagging mirror (e.g. BadmintonPeople) to roll back a newer official BWF date
+  if (latestExtranetOfficialAsOfDate && trimmed <= latestExtranetOfficialAsOfDate) return;
+  latestExtranetOfficialAsOfDate = trimmed;
 }
 
 export function getExtranetOfficialRankingsDate(): string | null {
@@ -1452,15 +1510,36 @@ export function parseExtranetRankingTableResponse(
         ? page + 50
         : page);
 
+  const firstRawRow = (() => {
+    for (const cand of candidateContainers) {
+      const rawRows = toRowCandidateArray(cand.value);
+      if (rawRows.length > 0) return asRecord(rawRows[0]);
+    }
+    return null;
+  })();
+
   const pubObj =
     asRecord(root?.publication) ??
     asRecord(resultsObj?.publication) ??
     asRecord(metaObj?.publication) ??
-    asRecord(root?.ranking_publication);
+    asRecord(root?.ranking_publication) ??
+    asRecord(resultsObj?.ranking_publication) ??
+    asRecord(firstRawRow?.publication) ??
+    asRecord(firstRawRow?.ranking_publication);
   const rawDate =
     (typeof pubObj?.date === 'string' && pubObj.date) ||
+    (typeof pubObj?.publication_date === 'string' && pubObj.publication_date) ||
+    (typeof pubObj?.published_at === 'string' && pubObj.published_at) ||
     (typeof root?.publication_date === 'string' && root.publication_date) ||
+    (typeof root?.publicationDate === 'string' && root.publicationDate) ||
+    (typeof root?.date === 'string' && root.date) ||
     (typeof resultsObj?.publication_date === 'string' && resultsObj.publication_date) ||
+    (typeof resultsObj?.publicationDate === 'string' && resultsObj.publicationDate) ||
+    (typeof resultsObj?.date === 'string' && resultsObj.date) ||
+    (typeof metaObj?.publication_date === 'string' && metaObj.publication_date) ||
+    (typeof firstRawRow?.publication_date === 'string' && firstRawRow.publication_date) ||
+    (typeof firstRawRow?.publicationDate === 'string' && firstRawRow.publicationDate) ||
+    (typeof firstRawRow?.date === 'string' && firstRawRow.date) ||
     '';
   const asOfDate = extractIsoDate(rawDate) || null;
   if (asOfDate) {
@@ -1503,7 +1582,11 @@ export async function fetchExtranetRankingsPage(
   const page = Math.max(1, Math.floor(options.page ?? 1));
   const pageKey = Math.max(10, Math.min(200, Math.floor(options.pageKey ?? 100)));
   const searchKey = (options.searchKey ?? '').trim();
-  const drawCount = Math.max(1, Math.floor(options.drawCount ?? page));
+  const dynamicDrawCount = (Math.floor(Date.now() / 1000) % 900000) + page;
+  const drawCount =
+    typeof options.drawCount === 'number' && Number.isFinite(options.drawCount) && options.drawCount > 0
+      ? Math.floor(options.drawCount)
+      : dynamicDrawCount;
 
   const params = new URLSearchParams({
     rankId: '2',
@@ -1516,14 +1599,49 @@ export async function fetchExtranetRankingsPage(
     drawCount: String(drawCount),
   });
 
-  const res = await bwfExtranetFetch(
-    `${BWF_EXTRANET_BASE}/api/vue-rankingtable?${params.toString()}`,
-    { signal: options.signal },
-  );
-  if (!res.ok) return null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let localController: AbortController | null = null;
+  let effectiveSignal = options.signal;
+  if (!effectiveSignal && typeof AbortController !== 'undefined') {
+    localController = new AbortController();
+    effectiveSignal = localController.signal;
+    timeoutId = setTimeout(() => localController?.abort(), 10000);
+  }
 
-  const json = (await res.json()) as unknown;
-  return parseExtranetRankingTableResponse(json, discipline, page, pageKey);
+  try {
+    const res = await bwfExtranetFetch(
+      `${BWF_EXTRANET_BASE}/api/vue-rankingtable?${params.toString()}`,
+      { signal: effectiveSignal },
+    );
+    if (!res.ok) {
+      lastExtranetFetchError =
+        res.status === 403
+          ? 'HTTP 403 (Cloudflare challenge) from extranet-lv.bwfbadminton.com'
+          : `HTTP ${res.status} from extranet-lv.bwfbadminton.com`;
+      return null;
+    }
+
+    const json = (await res.json()) as unknown;
+    const parsed = parseExtranetRankingTableResponse(json, discipline, page, pageKey);
+    if (parsed.entries.length > 0) {
+      lastExtranetFetchError = null;
+    } else if (!searchKey) {
+      lastExtranetFetchError = 'Empty ranking table returned by extranet-lv.bwfbadminton.com';
+    }
+    return parsed;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      lastExtranetFetchError = 'Request timed out contacting extranet-lv.bwfbadminton.com';
+    } else {
+      lastExtranetFetchError =
+        err instanceof Error && err.message
+          ? `Blocked/network error contacting extranet-lv.bwfbadminton.com (${err.message})`
+          : 'Network or CORS error contacting extranet-lv.bwfbadminton.com';
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
 }
 
 /**
@@ -1555,7 +1673,6 @@ export async function fetchExtranetRankingsForDiscipline(
       const attempt = await fetchExtranetRankingsPage(discipline, {
         page: startPage,
         pageKey: candidateKey,
-        drawCount: startPage,
         signal: options.signal,
       });
       if (attempt && attempt.entries.length > 0) {
@@ -1604,7 +1721,6 @@ export async function fetchExtranetRankingsForDiscipline(
         fetchExtranetRankingsPage(discipline, {
           page: p,
           pageKey: activePageKey,
-          drawCount: p,
           signal: options.signal,
         }).catch(() => null),
       ),
@@ -1760,6 +1876,33 @@ export function getCachedExtranetPlayerData(
     }
   }
   return null;
+}
+
+export function clearExtranetPlayerDataCache(discipline?: ExtranetDisciplineCode): void {
+  if (!discipline) {
+    extranetRawPlayerDataCache.clear();
+    extranetRawPlayerDataByTokens.clear();
+    return;
+  }
+  const prefix = `${discipline}:`;
+  for (const key of extranetRawPlayerDataCache.keys()) {
+    if (key.startsWith(prefix)) extranetRawPlayerDataCache.delete(key);
+  }
+  for (const key of extranetRawPlayerDataByTokens.keys()) {
+    if (key.startsWith(prefix)) extranetRawPlayerDataByTokens.delete(key);
+  }
+}
+
+export function getCachedExtranetOfficialPoints(
+  discipline: ExtranetDisciplineCode,
+  name: string,
+  countryCode?: string | null,
+): number {
+  const raw = getCachedExtranetPlayerData(discipline, name, countryCode);
+  if (!raw) return 0;
+  const cat = EXTRANET_RANKING_CATEGORIES[discipline];
+  const parsed = parseExtranetRankingRow(raw, Boolean(cat?.doubles));
+  return parsed && parsed.points > 0 ? parsed.points : 0;
 }
 
 function normalizeBreakdownRoundLabel(raw: unknown): string {
@@ -2030,9 +2173,12 @@ export function parseExtranetRankingBreakdownResponse(
     tournaments.push(...findDeepBreakdownRows(json));
   }
 
-  const countedSum = tournaments
-    .filter((t) => t.counted === true)
-    .reduce((sum, t) => sum + t.points, 0);
+  const countedRows = tournaments.filter((t) => t.counted === true);
+  const countedSum = countedRows.reduce((sum, t) => sum + t.points, 0);
+  const hasCompleteCountedSet =
+    countedSum > 0 &&
+    (countedRows.length === 10 ||
+      (countedRows.length === tournaments.length && tournaments.length <= 10));
   const officialPoints =
     fallbackOfficialPoints > 0
       ? fallbackOfficialPoints
@@ -2046,7 +2192,7 @@ export function parseExtranetRankingBreakdownResponse(
   return {
     discipline,
     name,
-    officialPoints,
+    officialPoints: hasCompleteCountedSet && fallbackOfficialPoints <= 0 ? countedSum : officialPoints,
     tournamentsCount: fallbackTournamentsCount ?? (tournaments.length > 0 ? tournaments.length : null),
     tournaments,
   };
@@ -2082,15 +2228,13 @@ export async function fetchExtranetRankingBreakdown(
   if (!res.ok) return null;
 
   const json = (await res.json()) as unknown;
-  const fallbackName =
-    options.name ||
-    parseExtranetRankingRow(rawPlayerData, cat.doubles)?.name ||
-    'Player';
-  const fallbackPts =
-    parseLooseInt(rawPlayerData.points) ??
-    options.officialPoints ??
-    0;
+  const parsedRow = parseExtranetRankingRow(rawPlayerData, cat.doubles);
+  const fallbackName = options.name || parsedRow?.name || 'Player';
+  // Prefer official points directly from the Extranet row (any field alias); only fall back to
+  // caller options.officialPoints AFTER checking the breakdown's own counted tournament sum.
+  const rowOfficialPts = parsedRow && parsedRow.points > 0 ? parsedRow.points : 0;
   const fallbackCount =
+    parsedRow?.tournamentsCount ??
     parseLooseInt(rawPlayerData.tournaments) ??
     options.tournamentsCount ??
     null;
@@ -2099,10 +2243,17 @@ export async function fetchExtranetRankingBreakdown(
     json,
     discipline,
     fallbackName,
-    fallbackPts,
+    rowOfficialPts,
     fallbackCount,
   );
-  return parsed.tournaments.length > 0 ? parsed : null;
+  if (parsed.tournaments.length === 0) return null;
+
+  const resolvedOfficialPoints =
+    parsed.officialPoints > 0 ? parsed.officialPoints : (options.officialPoints ?? 0);
+  return {
+    ...parsed,
+    officialPoints: resolvedOfficialPoints,
+  };
 }
 
 

@@ -499,16 +499,22 @@ function formatUtcIsoDate(date: Date): string {
 
 let latestOfficialRankingsAsOfDate: string | null = null;
 
+export function getOfficialRankingsAsOfDate(): string | null {
+  return latestOfficialRankingsAsOfDate;
+}
+
 /**
  * Records the latest published official BWF World Rankings `asOfDate` (YYYY-MM-DD).
- * If this updates the active live tournament week (e.g. when BWF publishes Tuesday's new
+ * Monotonic: a lagging mirror (e.g. BadmintonPeople still on last Tuesday) can never
+ * roll back a newer official BWF Extranet publication date.
+ * If this advances the active live tournament week (e.g. when BWF publishes Tuesday's new
  * official ranking list), invalidates the cached live week dataset immediately.
  */
 export function setOfficialRankingsAsOfDate(asOfDate: string | null | undefined): void {
   if (typeof asOfDate !== 'string') return;
   const trimmed = asOfDate.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return;
-  if (latestOfficialRankingsAsOfDate === trimmed) return;
+  if (latestOfficialRankingsAsOfDate && trimmed <= latestOfficialRankingsAsOfDate) return;
 
   const prevWeekStart = getCurrentTournamentWeekWindow().weekStart;
   latestOfficialRankingsAsOfDate = trimmed;
@@ -519,6 +525,107 @@ export function setOfficialRankingsAsOfDate(asOfDate: string | null | undefined)
     liveWeekCache = null;
     liveWeekInFlight = null;
   }
+}
+
+function addIsoDaysUtc(isoDate: string, days: number): string {
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return formatUtcIsoDate(dt);
+}
+
+/**
+ * Detects when official BWF Extranet rankings have ALREADY published the new Tuesday
+ * ranking list while a secondary mirror (e.g. BadmintonPeople) is still on last Tuesday
+ * and Extranet's `vue-rankingtable` omitted an explicit `publication.date`.
+ *
+ * Returns the inferred official Tuesday ISO date (e.g. `2026-12-15`) when confirmed, or `null`.
+ */
+export function detectOfficialReleaseFromExtranet(params: {
+  window: Pick<TournamentWeekWindow, 'weekStart' | 'weekEnd' | 'calendarWeekStart' | 'todayIso'>;
+  extranetAsOfDate?: string | null;
+  extranetEntries: Array<{ name: string; countryCode?: string; points: number }>;
+  bpAsOfDate?: string | null;
+  bpEntries: Array<{ name: string; countryCode?: string; points: number }>;
+}): string | null {
+  const { window, extranetAsOfDate, extranetEntries, bpAsOfDate, bpEntries } = params;
+
+  // 1. Explicit Extranet publication date already in current calendar week
+  if (
+    extranetAsOfDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(extranetAsOfDate) &&
+    extranetAsOfDate >= window.calendarWeekStart
+  ) {
+    return extranetAsOfDate;
+  }
+
+  // Only infer when we are still holding on the prior week AND today is Tuesday or later
+  if (window.weekStart >= window.calendarWeekStart) return null;
+  const calendarTuesdayIso = addIsoDaysUtc(window.calendarWeekStart, 1);
+  if (window.todayIso < calendarTuesdayIso) return null;
+
+  // 2. Compare top Extranet entries against BadmintonPeople entries dated from last week
+  if (
+    extranetEntries.length < 5 ||
+    bpEntries.length < 5 ||
+    !bpAsOfDate ||
+    bpAsOfDate < window.weekStart ||
+    bpAsOfDate > window.weekEnd
+  ) {
+    return null;
+  }
+
+  const bpByNorm = new Map<string, number>();
+  const bpByTok = new Map<string, number>();
+  for (const bp of bpEntries.slice(0, 50)) {
+    if (bp.points <= 0) continue;
+    bpByNorm.set(normalizePlayerKey(bp.name), bp.points);
+    bpByTok.set(sortedTokensKey(bp.name), bp.points);
+  }
+
+  let matchedCount = 0;
+  let divergedCount = 0;
+  for (const ext of extranetEntries.slice(0, 30)) {
+    if (ext.points <= 0) continue;
+    const bpPts =
+      bpByNorm.get(normalizePlayerKey(ext.name)) ??
+      bpByTok.get(sortedTokensKey(ext.name));
+    if (bpPts === undefined) continue;
+    matchedCount += 1;
+    if (Math.abs(ext.points - bpPts) >= 50) {
+      divergedCount += 1;
+    }
+  }
+
+  // If >= 3 top players have different official points in BWF Extranet vs last Tuesday's
+  // BadmintonPeople snapshot on Tuesday+, BWF Extranet has published this week's new ranking list.
+  if (matchedCount >= 5 && divergedCount >= 3) {
+    return calendarTuesdayIso;
+  }
+
+  return null;
+}
+
+/**
+ * Detects when an official BWF Extranet 52-week player breakdown ALREADY contains a tournament
+ * from the pending prior week on Tuesday+, proving BWF has published the new Tuesday ranking list.
+ */
+export function detectOfficialReleaseFromBreakdownDates(
+  tournaments: Array<{ date?: string | null }>,
+  window: Pick<TournamentWeekWindow, 'weekStart' | 'weekEnd' | 'calendarWeekStart' | 'todayIso'>,
+): string | null {
+  if (window.weekStart >= window.calendarWeekStart) return null;
+  const calendarTuesdayIso = addIsoDaysUtc(window.calendarWeekStart, 1);
+  if (window.todayIso < calendarTuesdayIso) return null;
+
+  const hasPendingWeekTournament = tournaments.some(
+    (t) =>
+      typeof t.date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(t.date) &&
+      t.date >= window.weekStart &&
+      t.date <= window.weekEnd,
+  );
+  return hasPendingWeekTournament ? calendarTuesdayIso : null;
 }
 
 export function getCurrentTournamentWeekWindow(
@@ -2958,305 +3065,6 @@ async function fetchWikiDrawPageMatches(
 }
 
 // ============================================================================
-// STEP 3C: BADMINTONPEOPLE.COM LIVE TOURNAMENT RESULTS & PLAYER 52-WEEK HISTORY
-// ============================================================================
-
-interface BadmintonPeopleTournamentCard {
-  name: string;
-  levelCode: string;
-  host: string;
-  startDate: string;
-  endDate: string;
-  prizeMoney: string | null;
-  slugPath: string;
-}
-
-const ISO2_TO_BWF_NOC: Record<string, string> = {
-  dz: 'ALG',
-  au: 'AUS',
-  at: 'AUT',
-  az: 'AZE',
-  bh: 'BRN',
-  bd: 'BAN',
-  be: 'BEL',
-  br: 'BRA',
-  bg: 'BUL',
-  ca: 'CAN',
-  cl: 'CHI',
-  cn: 'CHN',
-  tw: 'TPE',
-  co: 'COL',
-  hr: 'CRO',
-  cu: 'CUB',
-  cz: 'CZE',
-  dk: 'DEN',
-  do: 'DOM',
-  ec: 'ECU',
-  eg: 'EGY',
-  sv: 'ESA',
-  'gb-eng': 'ENG',
-  ee: 'EST',
-  fi: 'FIN',
-  fr: 'FRA',
-  de: 'GER',
-  gb: 'GBR',
-  gt: 'GUA',
-  hk: 'HKG',
-  hu: 'HUN',
-  in: 'IND',
-  id: 'INA',
-  ie: 'IRL',
-  il: 'ISR',
-  it: 'ITA',
-  jm: 'JAM',
-  jp: 'JPN',
-  kz: 'KAZ',
-  kr: 'KOR',
-  la: 'LAO',
-  mo: 'MAC',
-  my: 'MAS',
-  mu: 'MRI',
-  mx: 'MEX',
-  mm: 'MYA',
-  np: 'NEP',
-  nl: 'NED',
-  nz: 'NZL',
-  ng: 'NGR',
-  no: 'NOR',
-  pk: 'PAK',
-  pe: 'PER',
-  ph: 'PHI',
-  pl: 'POL',
-  pt: 'POR',
-  'gb-sct': 'SCO',
-  rs: 'SRB',
-  sg: 'SGP',
-  sk: 'SVK',
-  si: 'SLO',
-  za: 'RSA',
-  es: 'ESP',
-  lk: 'SRI',
-  se: 'SWE',
-  ch: 'SUI',
-  th: 'THA',
-  tt: 'TTO',
-  tr: 'TUR',
-  ug: 'UGA',
-  ua: 'UKR',
-  ae: 'UAE',
-  us: 'USA',
-  vn: 'VIE',
-  'gb-wls': 'WAL',
-  zm: 'ZAM',
-};
-
-function parseHumanDateToIso(dateStr: string): string | null {
-  // e.g. "Friday 27 November 2026" or "27 November 2026"
-  const m = dateStr.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
-  if (!m) return null;
-  const mo = MONTH_MAP[m[2].toLowerCase()];
-  if (!mo) return null;
-  return `${m[3]}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-}
-
-async function discoverBadmintonPeopleCurrentWeekTournaments(
-  window: TournamentWeekWindow,
-): Promise<BadmintonPeopleTournamentCard[]> {
-  try {
-    const res = await fetch('https://www.badmintonpeople.com/badminton-tournaments/', {
-      headers: { 'User-Agent': BROWSER_USER_AGENT },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return [];
-    const html = await res.text();
-
-    const cards: BadmintonPeopleTournamentCard[] = [];
-    const cardRegex =
-      /<div class="tdh-ov-card" data-level="([^"]+)"[^>]*>([\s\S]*?)<div class="tdh-ov-action"><a href="([^"]+)"/gi;
-    let m: RegExpExecArray | null;
-    while ((m = cardRegex.exec(html)) !== null) {
-      const levelCode = m[1].trim().toLowerCase();
-      const body = m[2];
-      const slugPath = m[3].trim();
-
-      const nameMatch = body.match(/<h3 class="tdh-ov-name">([\s\S]*?)<\/h3>/i);
-      const name = nameMatch ? decodeHtmlEntities(nameMatch[1].replace(/<[^>]+>/g, '')) : '';
-      if (!name || isExcludedNonWorldRankingEvent(name)) continue;
-
-      const metaMatch = body.match(/<div class="tdh-ov-meta">([\s\S]*?)<\/div>/i);
-      const metaClean = metaMatch
-        ? decodeHtmlEntities(metaMatch[1].replace(/<[^>]+>/g, ' '))
-        : '';
-      const metaParts = metaClean.split('·').map((s) => s.trim());
-      const host = metaParts[0] ?? '';
-      const dateRaw = metaParts[1] ?? metaClean;
-      const yearMatch = dateRaw.match(/\b(202\d)\b/);
-      const cardYear = yearMatch ? Number(yearMatch[1]) : window.year;
-      const { startDate, endDate } = parseWikiDateRange(
-        dateRaw,
-        cardYear,
-        window.weekStart,
-        window.weekEnd,
-      );
-
-      if (!datesOverlap(startDate, endDate, window.weekStart, window.weekEnd)) continue;
-
-      const prizeMatch = body.match(/class="tdh-ov-prize-value"[^>]*>([^<]+)</i);
-      const prizeMoney = prizeMatch ? decodeHtmlEntities(prizeMatch[1]) : null;
-
-      cards.push({
-        name,
-        levelCode,
-        host,
-        startDate,
-        endDate,
-        prizeMoney,
-        slugPath,
-      });
-    }
-
-    return cards;
-  } catch {
-    return [];
-  }
-}
-
-async function fetchBadmintonPeopleTournamentMatches(
-  slugPath: string,
-  fallbackDate: string,
-): Promise<Record<DisciplineCode, ParsedMatch[]>> {
-  const out: Record<DisciplineCode, ParsedMatch[]> = {
-    MS: [],
-    WS: [],
-    MD: [],
-    WD: [],
-    XD: [],
-  };
-
-  try {
-    const res = await fetch(`https://www.badmintonpeople.com${slugPath}`, {
-      headers: { 'User-Agent': BROWSER_USER_AGENT },
-      signal: AbortSignal.timeout(9000),
-    });
-    if (!res.ok) return out;
-    const html = await res.text();
-
-    const panelTags = [...html.matchAll(/<div[^>]*role="tabpanel"[^>]*data-tdh-k="([^"]+)"[^>]*>/gi)];
-    for (let i = 0; i < panelTags.length; i++) {
-      const k = panelTags[i][1].toUpperCase();
-      if (k !== 'MS' && k !== 'WS' && k !== 'MD' && k !== 'WD' && k !== 'XD') continue;
-      const disc = k as DisciplineCode;
-      const start = panelTags[i].index ?? 0;
-      const end = i + 1 < panelTags.length ? (panelTags[i + 1].index ?? html.length) : html.length;
-      const slice = html.slice(start, end);
-
-      // Walk through day/round headers and match rows in document order
-      const tokenRegex =
-        /<div class="tdh-l-m-day tdh-l-kampe-dag[^"]*">([\s\S]*?)<\/div>|<div class="tdh-l-kampe-raekke[\s\S]*?<span class="tdh-l-kampe-hoejre">[\s\S]*?<\/span><\/div><\/div>/gi;
-
-      // Simpler & safer split: split by day headers first
-      const dayBlocks = slice.split(/<div class="tdh-l-m-day tdh-l-kampe-dag[^"]*">/i);
-      for (let dIdx = 1; dIdx < dayBlocks.length; dIdx++) {
-        const block = dayBlocks[dIdx];
-        const headerEnd = block.indexOf('</div>');
-        if (headerEnd === -1) continue;
-        const dayHeader = decodeHtmlEntities(block.slice(0, headerEnd).replace(/<[^>]+>/g, ''));
-        const headerParts = dayHeader.split('·').map((s) => s.trim());
-        const matchDate = parseHumanDateToIso(headerParts[0] ?? '') ?? fallbackDate;
-        const roundRaw = headerParts[headerParts.length - 1] ?? '';
-        const isQual = /qualif/i.test(dayHeader);
-
-        const matchChunks = block.slice(headerEnd + 6).split(/<div class="tdh-l-kampe-raekke/i).slice(1);
-        for (const chunk of matchChunks) {
-          const rundeMatch = chunk.match(/class="tdh-l-kampe-runde"[^>]*>([^<]+)</i);
-          const effectiveRound =
-            (rundeMatch ? decodeHtmlEntities(rundeMatch[1]) : '') ||
-            (headerParts.length >= 2 ? roundRaw : 'Main Draw');
-          const roundTier = isQual ? 7 : parseRoundTier(effectiveRound);
-
-          const homeMatch = chunk.match(
-            /<span class="tdh-l-m-team tdh-l-m-team-home([^"]*)">([\s\S]*?)<\/span><span class="tdh-l-m-score/i,
-          );
-          const awayMatch = chunk.match(
-            /<span class="tdh-l-m-team tdh-l-m-team-away([^"]*)">([\s\S]*?)<\/span><\/div>/i,
-          );
-          if (!homeMatch || !awayMatch) continue;
-
-          const extractTeam = (teamHtml: string) => {
-            const fullNames = [...teamHtml.matchAll(/<span class="tdh-lt-full">([\s\S]*?)<\/span>/gi)]
-              .map((nm) => decodeHtmlEntities(nm[1].replace(/<[^>]+>/g, '')))
-              .filter(Boolean);
-            const flagMatch = teamHtml.match(/\/flags\/([a-z-]+)\./i);
-            const noc = flagMatch ? (ISO2_TO_BWF_NOC[flagMatch[1].toLowerCase()] ?? '') : '';
-            return { names: fullNames.slice(0, 2), country: noc };
-          };
-
-          const home = extractTeam(homeMatch[2]);
-          const away = extractTeam(awayMatch[2]);
-          if (home.names.length === 0 || away.names.length === 0) continue;
-
-          const scoreMatch = chunk.match(/<span class="tdh-l-m-score[^"]*">([\s\S]*?)<\/span>/i);
-          const scoreClean = scoreMatch
-            ? decodeHtmlEntities(scoreMatch[1].replace(/<[^>]+>/g, ''))
-            : '';
-          const isWalkover = /w\.o\.|walkover|retired|ret\./i.test(chunk);
-
-          // Determine winner: `tdh-lt-loser` marks the losing team; otherwise score sets
-          const homeLost = /tdh-lt-loser/i.test(homeMatch[1]);
-          const awayLost = /tdh-lt-loser/i.test(awayMatch[1]);
-          if (!homeLost && !awayLost && !/\d+-\d+/.test(scoreClean) && !isWalkover) {
-            if (roundTier < 7) {
-              out[disc].push({
-                roundRaw: effectiveRound,
-                roundTier,
-                matchDate,
-                winnerNames: home.names,
-                loserNames: away.names,
-                winnerCountry: home.country,
-                loserCountry: away.country,
-                score: '',
-                isWalkover: false,
-                isScheduled: true,
-              });
-            }
-            continue;
-          }
-
-          let homeWon = awayLost && !homeLost;
-          if (!homeLost && !awayLost) {
-            const sets = [...scoreClean.matchAll(/(\d+)-(\d+)/g)];
-            let hG = 0;
-            let aG = 0;
-            for (const s of sets) {
-              if (Number(s[1]) > Number(s[2])) hG++;
-              else if (Number(s[2]) > Number(s[1])) aG++;
-            }
-            homeWon = hG >= aG;
-          }
-
-          out[disc].push({
-            roundRaw: effectiveRound,
-            roundTier,
-            matchDate,
-            winnerNames: homeWon ? home.names : away.names,
-            loserNames: homeWon ? away.names : home.names,
-            winnerCountry: homeWon ? home.country : away.country,
-            loserCountry: homeWon ? away.country : home.country,
-            score: scoreClean || (isWalkover ? 'w/o' : ''),
-            isWalkover,
-          });
-        }
-      }
-      void tokenRegex;
-    }
-  } catch {
-    // Non-fatal
-  }
-
-  return out;
-}
-
-// ============================================================================
 // EXACT 52-WEEK 10TH-BEST TOURNAMENT FLOOR SOLVER (BWF CLAUSE 5.1 & 5.2)
 // ============================================================================
 
@@ -3499,6 +3307,15 @@ export function ingestExtranetPlayerBreakdown(params: {
       extranetBreakdownByTokens.set(tokenBase, record);
     }
   }
+  // If an official BWF Extranet breakdown on Tuesday+ already includes a tournament from the
+  // pending prior week (e.g. Dec 13 WTF in a Dec 15 breakdown), advance the official publication
+  // date immediately so the completed week is never double-counted on top of fresh official points.
+  const currentWin = getCurrentTournamentWeekWindow();
+  const inferredPubDate = detectOfficialReleaseFromBreakdownDates(params.tournaments, currentWin);
+  if (inferredPubDate) {
+    setOfficialRankingsAsOfDate(inferredPubDate);
+  }
+
   return result;
 }
 
@@ -3536,6 +3353,16 @@ export function getExtranetPlayerFloor(
     }
   }
   return null;
+}
+
+export function clearExtranetPlayerFloorsForDiscipline(discipline: DisciplineCode): void {
+  const prefix = `${discipline}:`;
+  for (const key of extranetBreakdownStore.keys()) {
+    if (key.startsWith(prefix)) extranetBreakdownStore.delete(key);
+  }
+  for (const key of extranetBreakdownByTokens.keys()) {
+    if (key.startsWith(prefix)) extranetBreakdownByTokens.delete(key);
+  }
 }
 
 export function shortBwfLevelLabel(gradeCode: BwfGradeCode, tournamentName = ''): string {
@@ -3819,8 +3646,8 @@ async function fetchSinglePlayerTenthBestFloor(
           discipline: req.discipline,
           name: req.name,
           countryCode: req.countryCode,
-          officialPoints: req.officialPoints || fetched.officialPoints,
-          tournamentsCount: req.tournamentsCount ?? fetched.tournamentsCount,
+          officialPoints: fetched.officialPoints || req.officialPoints,
+          tournamentsCount: fetched.tournamentsCount ?? req.tournamentsCount,
           tournaments: fetched.tournaments,
         });
         if (ingested) return ingested;
@@ -3851,258 +3678,24 @@ async function fetchSinglePlayerTenthBestFloor(
       ? req.extraPriorScores.filter((n) => n > 0)
       : initialExtraTournaments.map((t) => t.points);
 
-  if (!req.profileSlug) {
-    const est10 = isUnderTen ? 0 : Math.round((req.officialPoints / 10) * 0.62);
-    const est11 =
-      isUnderTen || (req.tournamentsCount !== undefined && req.tournamentsCount <= 10)
-        ? 0
-        : Math.round(est10 * 0.8);
-    const sortedExtra = [...initialExtraTournaments].sort((a, b) => b.points - a.points);
-    return {
-      tenthBestFloor: est10,
-      eleventhBestFloor: est11,
-      countedPriorScores: sortedExtra.map((t) => t.points),
-      priorTournaments: sortedExtra,
-      teamEventNames: [],
-      solverPartition: null,
-      source: isUnderTen ? 'under-10' : 'heuristic',
-    };
-  }
-
-  const extraSig = initialExtraScores.slice().sort((a, b) => b - a).join(',');
-  const extraToursSig = initialExtraTournaments
-    .map((t) => `${t.tournament.toLowerCase()}:${t.points}:${t.isExpiring ? 1 : 0}`)
-    .sort()
-    .join('|');
-  const cacheKey = `${req.discipline}:${req.profileSlug}:${req.officialPoints}:${req.tournamentsCount ?? 'x'}:${weekStart}:${extraSig}:${extraToursSig}`;
-  const cached = playerFloorCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.data;
-  }
-
-  const inflight = playerFloorInFlight.get(cacheKey);
-  if (inflight) return inflight;
-
-  const isDoubles = req.discipline === 'MD' || req.discipline === 'WD' || req.discipline === 'XD';
-  const nameParts = req.name.split('/').map((s) => s.trim()).filter(Boolean);
-  const partnerName = isDoubles && nameParts.length >= 2 ? nameParts[1] : '';
-
-  // 52-week lower cutoff = weekStart minus 364 days
-  const [wy, wm, wd] = weekStart.split('-').map(Number);
-  const cutoffDate = new Date(Date.UTC(wy, wm - 1, wd, 12, 0, 0));
-  cutoffDate.setUTCDate(cutoffDate.getUTCDate() - 364);
-  const window52Start = formatUtcIsoDate(cutoffDate);
-
-  const promise = (async (): Promise<PlayerFloorResult> => {
-    try {
-      const profileUrl = `https://www.badmintonpeople.com${req.profileSlug}`;
-      const res = await fetch(profileUrl, {
-        headers: { 'User-Agent': BROWSER_USER_AGENT },
-        signal: AbortSignal.timeout(7500),
-      });
-      if (!res.ok) {
-        const est10 = isUnderTen ? 0 : Math.round((req.officialPoints / 10) * 0.62);
-        return {
-          tenthBestFloor: est10,
-          eleventhBestFloor: isUnderTen ? 0 : Math.round(est10 * 0.8),
-          countedPriorScores: [...initialExtraScores].sort((a, b) => b - a),
-          priorTournaments: [...initialExtraTournaments].sort((a, b) => b.points - a.points),
-          teamEventNames: [],
-          solverPartition: null,
-          source: isUnderTen ? 'under-10' : 'heuristic',
-        };
-      }
-      const html = await res.text();
-      const kStart = html.indexOf('id="kampe"');
-      if (kStart === -1) {
-        const est10 = isUnderTen ? 0 : Math.round((req.officialPoints / 10) * 0.62);
-        return {
-          tenthBestFloor: est10,
-          eleventhBestFloor: isUnderTen ? 0 : Math.round(est10 * 0.8),
-          countedPriorScores: [...initialExtraScores].sort((a, b) => b - a),
-          priorTournaments: [...initialExtraTournaments].sort((a, b) => b.points - a.points),
-          teamEventNames: [],
-          solverPartition: null,
-          source: isUnderTen ? 'under-10' : 'heuristic',
-        };
-      }
-      const kEnd = html.indexOf('</section>', kStart);
-      const kBlock = html.slice(kStart, kEnd > kStart ? kEnd : kStart + 80000);
-
-      const groups = kBlock.split(/<h4 class="tdh-lt-gruppe[^"]*"[^>]*>/i).slice(1);
-      const priorScores: number[] = [...initialExtraScores];
-      const priorTournaments: ParsedPriorTournament[] = [...initialExtraTournaments];
-      const teamEventNames: string[] = [];
-
-      for (const group of groups) {
-        const h4End = group.indexOf('</h4>');
-        if (h4End === -1) continue;
-        const tName = decodeHtmlEntities(group.slice(0, h4End).replace(/<[^>]+>/g, ''));
-        if (!tName || /qualifying/i.test(tName) || isExcludedNonWorldRankingEvent(tName)) {
-          continue;
-        }
-
-        const body = group.slice(h4End + 5);
-        const dayHeaders = [...body.matchAll(/class="tdh-l-m-day[^"]*"[^>]*>([^<]+)</gi)].map((m) =>
-          decodeHtmlEntities(m[1]),
-        );
-        const firstDate = dayHeaders.map((h) => parseHumanDateToIso(h)).find(Boolean) ?? null;
-        if (!firstDate) continue;
-
-        // Strictly exclude current-week tournaments (>= weekStart) and expired (>52w ago)
-        if (firstDate >= weekStart || firstDate < window52Start) continue;
-
-        if (isTeamEventName(tName)) {
-          const yearSuffix = firstDate.slice(0, 4);
-          const labeledTeam = tName.includes(yearSuffix) ? tName : `${tName} ${yearSuffix}`;
-          teamEventNames.push(labeledTeam);
-          continue;
-        }
-
-        // Parse match rows within this tournament group
-        const dayParts = body.split(/<div class="tdh-l-m-day tdh-l-kampe-dag[^"]*">/i).slice(1);
-        let matchesWon = 0;
-        let matchesLost = 0;
-        let bestFinish = 99;
-        let hadMatchingDisciplineMatch = false;
-
-        for (const dp of dayParts) {
-          const dhEnd = dp.indexOf('</div>');
-          if (dhEnd === -1) continue;
-          const dhText = decodeHtmlEntities(dp.slice(0, dhEnd).replace(/<[^>]+>/g, ''));
-          if (/qualif/i.test(dhText)) continue;
-
-          // If multi-discipline player header tags discipline (e.g. "Friday 27 Nov · WS · R32"), enforce match
-          const discTagMatch = dhText.match(/·\s*(MS|WS|MD|WD|XD)\s*·/i);
-          if (discTagMatch && discTagMatch[1].toUpperCase() !== req.discipline) {
-            continue;
-          }
-
-          const rows = dp.slice(dhEnd + 6).split(/<div class="tdh-l-kampe-raekke/i).slice(1);
-          for (const row of rows) {
-            const isDoubleRow = /bp-dbl/i.test(row.slice(0, 120));
-            if (isDoubles && !isDoubleRow) continue;
-            if (!isDoubles && isDoubleRow) continue;
-            if (isDoubles && partnerName && !partnerMatchesRow(row, partnerName)) continue;
-
-            const rundeMatch = row.match(
-              /class="tdh-l-kampe-runde"[^>]*>([^<]+)<i[^>]*title="(Won|Lost)"/i,
-            );
-            const fallbackWL = row.match(/title="(Won|Lost)"/i);
-            const won = (rundeMatch?.[2] ?? fallbackWL?.[1] ?? '') === 'Won';
-            const lost = (rundeMatch?.[2] ?? fallbackWL?.[1] ?? '') === 'Lost';
-            if (!won && !lost) continue;
-
-            const roundText =
-              (rundeMatch ? decodeHtmlEntities(rundeMatch[1]) : '') ||
-              (dhText.includes('·') ? dhText.split('·').pop()?.trim() ?? '' : '');
-            if (!roundText || /qualif/i.test(roundText)) continue;
-
-            hadMatchingDisciplineMatch = true;
-            const tier = parseRoundTier(roundText);
-            if (tier >= 7) continue;
-
-            if (won) {
-              matchesWon += 1;
-              bestFinish = Math.min(bestFinish, Math.max(0, tier));
-            } else {
-              matchesLost += 1;
-              bestFinish = Math.min(bestFinish, Math.min(7, tier + 1));
-            }
-          }
-        }
-
-        if (!hadMatchingDisciplineMatch || bestFinish > 7) continue;
-
-        // BWF Clause 4.2.1: 0 wins + lost in R16 or better (after bye) => step back one round
-        let adjustedFinish = bestFinish;
-        if (matchesWon === 0 && matchesLost > 0 && adjustedFinish <= 4) {
-          adjustedFinish = Math.min(6, adjustedFinish + 1);
-        }
-
-        const gradeCode = classifyBwfGrade(tName, '', '', firstDate);
-        const is2027Super1000SinglesHistory =
-          isBwf2027RulesEffective(firstDate) &&
-          (req.discipline === 'MS' || req.discipline === 'WS') &&
-          (gradeCode === 'G2L2' || gradeCode === 'G2L2_250K' || gradeCode === 'G2L2_500K');
-        // BWF World Tour Super 1000 (except 2027+ 48-player singles) & Super 750 have 32-entry main draws;
-        // clamp occasional BadmintonPeople "Round of 64" labels on Round 1 matches to R32 (finishIndex 5).
-        if (
-          adjustedFinish === 6 &&
-          !is2027Super1000SinglesHistory &&
-          (gradeCode === 'G2L2' ||
-            gradeCode === 'G2L2_250K' ||
-            gradeCode === 'G2L2_500K' ||
-            gradeCode === 'G2L3' ||
-            gradeCode === 'G2L3_250K' ||
-            gradeCode === 'G2L3_500K') &&
-          !/asia/i.test(tName)
-        ) {
-          adjustedFinish = 5;
-        }
-        const pts = getPointsForFinish(gradeCode, adjustedFinish, firstDate);
-        if (pts > 0) {
-          priorScores.push(pts);
-          const yearStr = firstDate.slice(0, 4);
-          const displayTourName = tName.includes(yearStr) ? tName : `${tName} ${yearStr}`;
-          priorTournaments.push({
-            tournament: displayTourName,
-            date: firstDate,
-            gradeCode,
-            level: shortBwfLevelLabel(gradeCode, tName),
-            round: finishIndexToLabel(adjustedFinish, false),
-            points: pts,
-            url: profileUrl,
-          });
-        }
-      }
-
-      priorScores.sort((a, b) => b - a);
-      priorTournaments.sort((a, b) => {
-        if (b.points !== a.points) return b.points - a.points;
-        return (b.date ?? '').localeCompare(a.date ?? '');
-      });
-
-      const { tenthBestFloor, eleventhBestFloor, partition } =
-        solveTenthAndEleventhBestFromPriorScores(
-          req.officialPoints,
-          req.tournamentsCount,
-          priorScores,
-          teamEventNames.length,
-        );
-
-      const result: PlayerFloorResult = {
-        tenthBestFloor,
-        eleventhBestFloor,
-        countedPriorScores: priorScores,
-        priorTournaments,
-        teamEventNames,
-        solverPartition: partition,
-        source: isUnderTen ? 'under-10' : priorScores.length > 0 ? 'profile-exact' : 'heuristic',
-      };
-      playerFloorCache.set(cacheKey, {
-        expiresAt: Date.now() + PLAYER_FLOOR_TTL_MS,
-        data: result,
-      });
-      return result;
-    } catch {
-      const est10 = isUnderTen ? 0 : Math.round((req.officialPoints / 10) * 0.62);
-      return {
-        tenthBestFloor: est10,
-        eleventhBestFloor: isUnderTen ? 0 : Math.round(est10 * 0.8),
-        countedPriorScores: [...initialExtraScores].sort((a, b) => b - a),
-        priorTournaments: [...initialExtraTournaments].sort((a, b) => b.points - a.points),
-        teamEventNames: [],
-        solverPartition: null,
-        source: isUnderTen ? 'under-10' : 'heuristic',
-      };
-    }
-  })().finally(() => {
-    playerFloorInFlight.delete(cacheKey);
-  });
-
-  playerFloorInFlight.set(cacheKey, promise);
-  return promise;
+  // Without an official BWF Extranet 52-week breakdown, return a clean heuristic/under-10 floor
+  // (never scrape unreliable third-party BadmintonPeople profiles for point calculations).
+  const est10 = isUnderTen ? 0 : Math.round((req.officialPoints / 10) * 0.62);
+  const est11 =
+    isUnderTen || (req.tournamentsCount !== undefined && req.tournamentsCount <= 10)
+      ? 0
+      : Math.round(est10 * 0.8);
+  const sortedExtra = [...initialExtraTournaments].sort((a, b) => b.points - a.points);
+  const sortedExtraScores = [...initialExtraScores].sort((a, b) => b - a);
+  return {
+    tenthBestFloor: est10,
+    eleventhBestFloor: est11,
+    countedPriorScores: sortedExtraScores.length > 0 ? sortedExtraScores : sortedExtra.map((t) => t.points),
+    priorTournaments: sortedExtra,
+    teamEventNames: [],
+    solverPartition: null,
+    source: isUnderTen ? 'under-10' : 'heuristic',
+  };
 }
 
 export async function fetchSinglePlayerFloorWithBreakdown(
@@ -4152,13 +3745,17 @@ export function buildPlayerLivePointsBreakdown(params: {
     tournamentsCount,
     floorData,
     projection,
-    matchedProgress,
+    matchedProgress: rawMatchedProgress,
     matchedExpiring,
     weekDisplay,
     weekStart,
     weekEnd,
     activeTournamentNames,
   } = params;
+  const matchedProgress =
+    rawMatchedProgress && isProgressAlreadyInOfficialFloor(rawMatchedProgress, floorData, weekStart)
+      ? undefined
+      : rawMatchedProgress;
 
   const isUnderTen = tournamentsCount !== undefined && tournamentsCount < 10;
   const hasExplicitCounted = (floorData?.priorTournaments ?? []).some(
@@ -5146,7 +4743,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       wikiPending,
       wikiCalendarCurrent,
       wikiPriorWeek,
-      bpCards,
       badonaviListings,
       prevYearWindow,
       prevYearCalendarWindow,
@@ -5168,7 +4764,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
             priorWeekMeta.weekEnd,
           )
         : Promise.resolve({ events: [] as WikiSeasonEventMeta[], rawWeekBlock: '' }),
-      discoverBadmintonPeopleCurrentWeekTournaments(combinedDiscoveryWindow),
       discoverBadonaviCurrentWeekTournaments(combinedDiscoveryWindow),
       fetchPrevYearRollingWindow(window),
       hasCalendarAhead
@@ -5216,32 +4811,21 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
     const calendarOnlyTournaments: CurrentWeekTournament[] = [];
     let totalMatchesProcessed = 0;
 
-    // Unified live match sync: merge official BWF Extranet, BadmintonPeople, Wikipedia, and Badonavi
+    // Unified live match sync: merge official BWF Extranet, Wikipedia, and Badonavi
     if (
       extranetTournaments.length > 0 ||
-      bpCards.length > 0 ||
       wikiCurrent.events.length > 0 ||
       badonaviListings.length > 0
     ) {
       interface UnifiedEvent {
         name: string;
         extranet?: ExtranetTournamentPayload;
-        bpCard?: BadmintonPeopleTournamentCard;
         wikiEv?: WikiSeasonEventMeta;
         badonavi?: BadonaviTournamentListing;
       }
 
       const unified: UnifiedEvent[] = [];
-      const usedBpPaths = new Set<string>();
       const usedBadonaviIds = new Set<string>();
-
-      const takeMatchingBp = (name: string): BadmintonPeopleTournamentCard | undefined => {
-        const match = bpCards.find(
-          (c) => !usedBpPaths.has(c.slugPath) && sameTournamentName(name, c.name),
-        );
-        if (match) usedBpPaths.add(match.slugPath);
-        return match;
-      };
 
       const takeMatchingBadonavi = (name: string): BadonaviTournamentListing | undefined => {
         const match = badonaviListings.find(
@@ -5254,22 +4838,12 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
       // 1. Seed from official BWF Extranet tournaments first (exact official names, IDs, categories & live results)
       for (const ext of extranetTournaments) {
         const wikiEv = matchWikiMeta(ext.name, wikiCurrent.events);
-        const bpCard = takeMatchingBp(ext.name) ?? (wikiEv ? takeMatchingBp(wikiEv.name) : undefined);
         const badonavi =
           takeMatchingBadonavi(ext.name) ?? (wikiEv ? takeMatchingBadonavi(wikiEv.name) : undefined);
-        unified.push({ name: ext.name, extranet: ext, bpCard, wikiEv, badonavi });
+        unified.push({ name: ext.name, extranet: ext, wikiEv, badonavi });
       }
 
-      // 2. Add any remaining BadmintonPeople current-week events
-      for (const card of bpCards) {
-        if (usedBpPaths.has(card.slugPath)) continue;
-        if (unified.some((u) => sameTournamentName(u.name, card.name))) continue;
-        const wikiEv = matchWikiMeta(card.name, wikiCurrent.events);
-        const badonavi = takeMatchingBadonavi(card.name) ?? (wikiEv ? takeMatchingBadonavi(wikiEv.name) : undefined);
-        unified.push({ name: card.name, bpCard: card, wikiEv, badonavi });
-      }
-
-      // 3. Add any remaining Wikipedia current-week calendar events
+      // 2. Add any remaining Wikipedia current-week calendar events
       for (const ev of wikiCurrent.events) {
         if (!unified.some((u) => sameTournamentName(u.name, ev.name))) {
           const badonavi = takeMatchingBadonavi(ev.name);
@@ -5277,7 +4851,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         }
       }
 
-      // 4. Add any remaining Badonavi current-week events
+      // 3. Add any remaining Badonavi current-week events
       for (const listing of badonaviListings) {
         if (usedBadonaviIds.has(listing.id)) continue;
         if (!unified.some((u) => sameTournamentName(u.name, listing.name))) {
@@ -5290,28 +4864,26 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         const item = unified[idx];
         const startDate =
           item.extranet?.startDate ??
-          item.bpCard?.startDate ??
           item.wikiEv?.startDate ??
           item.badonavi?.startDate ??
           window.weekStart;
         const endDate =
           item.extranet?.endDate ??
-          item.bpCard?.endDate ??
           item.wikiEv?.endDate ??
           item.badonavi?.endDate ??
           window.weekEnd;
         const gradeCode = item.extranet
           ? classifyBwfGrade(
               item.extranet.name,
-              item.extranet.category || item.wikiEv?.level || item.bpCard?.levelCode || '',
-              item.extranet.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+              item.extranet.category || item.wikiEv?.level || '',
+              item.extranet.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
               startDate,
             )
           : (item.wikiEv?.gradeCode ??
             classifyBwfGrade(
               item.name,
-              item.bpCard?.levelCode ?? item.wikiEv?.level ?? '',
-              item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? '',
+              item.wikiEv?.level ?? '',
+              item.wikiEv?.prizeMoney ?? '',
               startDate,
             ));
         const gradeRow = getBwfPointsRow(gradeCode, startDate);
@@ -5331,13 +4903,11 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
         const sourceUrl = item.extranet
           ? item.extranet.bwfResultsUrl
-          : item.bpCard
-            ? `https://www.badmintonpeople.com${item.bpCard.slugPath}`
-            : item.wikiEv?.drawPageTitle
-              ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
-              : item.badonavi
-                ? `https://en.badminton-navi.net${item.badonavi.detailPath}`
-                : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
+          : item.wikiEv?.drawPageTitle
+            ? `https://en.wikipedia.org/wiki/${encodeURIComponent(item.wikiEv.drawPageTitle.replace(/ /g, '_'))}`
+            : item.badonavi
+              ? `https://en.badminton-navi.net${item.badonavi.detailPath}`
+              : (item.wikiEv?.wikiUrl ?? bwfResultsUrl);
 
         const displayName = /\b202\d\b/.test(item.name)
           ? item.name
@@ -5346,7 +4916,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         const tournamentObj: CurrentWeekTournament = {
           id: item.extranet
             ? `bwf-${item.extranet.tmtId}`
-            : item.badonavi && !item.bpCard && !item.wikiEv
+            : item.badonavi && !item.wikiEv
               ? item.badonavi.id
               : `live-${window.year}-${idx + 1}-${slug}`,
           name: displayName,
@@ -5355,7 +4925,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           levelLabel: item.extranet?.category || item.wikiEv?.level || gradeRow.levelLabel,
           host:
             item.extranet?.host ||
-            item.bpCard?.host ||
             item.wikiEv?.host ||
             item.badonavi?.host ||
             'International',
@@ -5363,7 +4932,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           startDate,
           endDate,
           prizeMoney:
-            item.extranet?.prizeMoney ?? item.bpCard?.prizeMoney ?? item.wikiEv?.prizeMoney ?? null,
+            item.extranet?.prizeMoney ?? item.wikiEv?.prizeMoney ?? null,
           winnerPoints: gradeRow.points[0],
           runnerUpPoints: gradeRow.points[1],
           semiPoints: gradeRow.points[2],
@@ -5408,27 +4977,21 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
         // For live tournaments (Day-1 schedule published), ALSO fetch Wikipedia draw pages so scheduled players
         // whose Day-2+ match is not yet in Extranet's daily Order of Play still get accurate Next/Max projections.
         const includeScheduledForTour = tournamentObj.status !== 'Completed';
-        const [bpMatchesByDisc, wikiMatchesByDisc] =
+        const wikiMatchesByDisc =
           coveredByExtranet >= 5 && !includeScheduledForTour
-            ? [null, null]
-            : await Promise.all([
-                coveredByExtranet >= 5 || !item.bpCard
-                  ? Promise.resolve(null)
-                  : fetchBadmintonPeopleTournamentMatches(item.bpCard.slugPath, window.todayIso),
-                item.wikiEv?.drawPageTitle
-                  ? fetchWikiDrawPageMatches(
-                      item.wikiEv.drawPageTitle,
-                      window.todayIso < startDate ? startDate : window.todayIso,
-                      includeScheduledForTour,
-                    )
-                  : Promise.resolve(null),
-              ]);
+            ? null
+            : item.wikiEv?.drawPageTitle
+              ? await fetchWikiDrawPageMatches(
+                  item.wikiEv.drawPageTitle,
+                  window.todayIso < startDate ? startDate : window.todayIso,
+                  includeScheduledForTour,
+                )
+              : null;
 
-        // Only scrape Badonavi tournament pages when Extranet/BadmintonPeople/Wikipedia don't already cover all 5 disciplines
+        // Only scrape Badonavi tournament pages when Extranet/Wikipedia don't already cover all 5 disciplines
         const coveredByPrimary = VALID_DISCIPLINES.filter(
           (d) =>
             (extranetMatchesByDisc?.[d]?.length ?? 0) > 0 ||
-            (bpMatchesByDisc?.[d]?.length ?? 0) > 0 ||
             (wikiMatchesByDisc?.[d]?.length ?? 0) > 0,
         ).length;
         const badonaviData =
@@ -5445,9 +5008,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           const tomorrowIso = formatUtcIsoDate(tomorrowDt);
 
           const hasNonWikiMatches = VALID_DISCIPLINES.some(
-            (d) =>
-              (bpMatchesByDisc?.[d]?.length ?? 0) > 0 ||
-              (badonaviData?.matchesByDisc[d]?.length ?? 0) > 0,
+            (d) => (badonaviData?.matchesByDisc[d]?.length ?? 0) > 0,
           );
           const hasWikiCompletedOrDatedSchedule = VALID_DISCIPLINES.some((d) =>
             (wikiMatchesByDisc?.[d] ?? []).some(
@@ -5476,7 +5037,7 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
 
         for (const disc of VALID_DISCIPLINES) {
           const candidates: Array<{
-            source: 'extranet' | 'bp' | 'badonavi' | 'wiki';
+            source: 'extranet' | 'badonavi' | 'wiki';
             priority: number;
             matches: ParsedMatch[];
             bestTier: number;
@@ -5491,17 +5052,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
               matches: extranetList,
               bestTier: extranetList.reduce((min, m) => Math.min(min, m.roundTier), 99),
               url: item.extranet?.bwfResultsUrl ?? bwfResultsUrl,
-            });
-          }
-
-          const bpList = bpMatchesByDisc?.[disc] ?? [];
-          if (bpList.length > 0) {
-            candidates.push({
-              source: 'bp',
-              priority: 3,
-              matches: bpList,
-              bestTier: bpList.reduce((min, m) => Math.min(min, m.roundTier), 99),
-              url: item.bpCard ? `https://www.badmintonpeople.com${item.bpCard.slugPath}` : sourceUrl,
             });
           }
 
@@ -5609,7 +5159,6 @@ export async function loadLiveWeekDataset(forceRefresh = false): Promise<LiveWee
           usedBadonaviAsPrimary &&
           item.badonavi &&
           !item.extranet &&
-          !item.bpCard &&
           !item.wikiEv?.drawPageTitle
         ) {
           tournamentObj.sourceUrl = `https://en.badminton-navi.net${item.badonavi.detailPath}`;
@@ -6127,16 +5676,49 @@ export function matchAllPlayerRecords<
  *   when a counted tournament expires, it is replaced by max(earnedThisWeek, 11thBestTournament);
  *   otherwise a new tournament adds max(0, earnedThisWeek - 10thBestTournament).
  */
+/**
+ * Returns true if the current-week tournament in `progress` is ALREADY present inside
+ * the player's official BWF 52-week breakdown (`floorData.priorTournaments`) with a date
+ * near `weekStart` ([-21, +14] days), preventing double-counting when BWF has already
+ * published the Tuesday official ranking update.
+ */
+export function isProgressAlreadyInOfficialFloor(
+  progress: Pick<PlayerTournamentProgress, 'tournamentName'>,
+  floorData: PlayerFloorResult | null | undefined,
+  weekStart?: string,
+): boolean {
+  if (!floorData || !weekStart || floorData.priorTournaments.length === 0) return false;
+  const wsMs = Date.parse(`${weekStart}T12:00:00Z`);
+  if (Number.isNaN(wsMs)) return false;
+
+  return floorData.priorTournaments.some((t) => {
+    if (!t.date || !/^\d{4}-\d{2}-\d{2}$/.test(t.date)) return false;
+    if (!sameTournamentName(t.tournament, progress.tournamentName)) return false;
+    const tMs = Date.parse(`${t.date}T12:00:00Z`);
+    if (Number.isNaN(tMs)) return false;
+    const diffDays = (tMs - wsMs) / (24 * 60 * 60 * 1000);
+    return diffDays >= -21 && diffDays <= 14;
+  });
+}
+
 export function computeLiveProjectionForEntry(
   entry: LiveProjectionInput,
   disciplineProgress: PlayerTournamentProgress[],
   disciplineExpiring: ExpiringResult[],
 ): LiveProjectionResult {
-  const allMatchedProgress = matchAllPlayerRecords(
+  const rawMatchedProgress = matchAllPlayerRecords(
     entry.name,
     disciplineProgress,
     entry.countryCode,
   );
+  // Guard against double-counting any tournament already published in the player's official BWF breakdown
+  const allMatchedProgress = rawMatchedProgress.filter(
+    (p) => !isProgressAlreadyInOfficialFloor(p, entry.floorData, entry.weekStart),
+  );
+  const absorbedTournamentNames = rawMatchedProgress
+    .filter((p) => isProgressAlreadyInOfficialFloor(p, entry.floorData, entry.weekStart))
+    .map((p) => p.tournamentName);
+
   const ongoingProgress =
     allMatchedProgress
       .filter(
@@ -6187,18 +5769,19 @@ export function computeLiveProjectionForEntry(
   const curYearPrefix = entry.weekStart ? entry.weekStart.slice(0, 4) : '';
   const matchedExpiringAlreadyReplaced = Boolean(
     matchedExpiring &&
-      curYearPrefix &&
-      entry.floorData &&
-      entry.floorData.priorTournaments.some(
-        (t) =>
-          sameTournamentName(t.tournament, matchedExpiring.tournamentName) &&
-          Boolean(t.date && t.date.slice(0, 4) >= curYearPrefix),
-      ) &&
-      !entry.floorData.priorTournaments.some(
-        (t) =>
-          sameTournamentName(t.tournament, matchedExpiring.tournamentName) &&
-          Boolean(t.date && t.date.slice(0, 4) < curYearPrefix),
-      ),
+      ((absorbedTournamentNames.some((n) => sameTournamentName(n, matchedExpiring.tournamentName))) ||
+        (curYearPrefix &&
+          entry.floorData &&
+          entry.floorData.priorTournaments.some(
+            (t) =>
+              sameTournamentName(t.tournament, matchedExpiring.tournamentName) &&
+              Boolean(t.date && t.date.slice(0, 4) >= curYearPrefix),
+          ) &&
+          !entry.floorData.priorTournaments.some(
+            (t) =>
+              sameTournamentName(t.tournament, matchedExpiring.tournamentName) &&
+              Boolean(t.date && t.date.slice(0, 4) < curYearPrefix),
+          ))),
   );
   const rawExpiringPoints = floorExpiringItem
     ? floorExpiringItem.points

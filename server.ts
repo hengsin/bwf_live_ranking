@@ -217,12 +217,8 @@ export async function createExpressApp(options: StartServerOptions = {}): Promis
   app.use(compressionMiddleware);
   app.use(express.json({ limit: '4mb' }));
 
-  const setApiGetCacheHeaders = (req: Request, res: Response, status: number): void => {
-    if (status === 200 && req.query.refresh !== 'true') {
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    } else {
-      res.setHeader('Cache-Control', 'no-store');
-    }
+  const setApiGetCacheHeaders = (_req: Request, res: Response, _status: number): void => {
+    res.setHeader('Cache-Control', 'no-store');
   };
 
   // GET /api/tournaments/current-week?refresh=false
