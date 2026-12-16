@@ -35,6 +35,8 @@ import type {
   PlayerTournamentProgress,
 } from './bwfLiveEngine.ts';
 import {
+  WORLD_TOUR_RACE_SEASON_YEAR,
+  fetchExtranetRaceRankingsForDiscipline,
   fetchExtranetRankingsForDiscipline,
   getCachedExtranetPlayerData,
   isChromiumClientRuntime,
@@ -272,6 +274,7 @@ interface CountryFacet {
 interface RankingSummary {
   leader: RankedEntry | null;
   runnerUp: RankedEntry | null;
+  eighth?: RankedEntry | null;
   tenth: RankedEntry | null;
   biggestClimber: RankedEntry | null;
   mostTitlesLeader: RankedEntry | null;
@@ -323,6 +326,16 @@ const compareCache = new Map<string, CacheRecord<Record<string, unknown>>>();
 
 const extranetRankingsCache = new Map<string, CacheRecord<ExtranetRankingsSyncPayload>>();
 const extranetRankingsInFlight = new Map<string, Promise<ExtranetRankingsSyncPayload | null>>();
+const extranetRaceRankingsCache = new Map<string, CacheRecord<ExtranetRankingsSyncPayload>>();
+const extranetRaceRankingsInFlight = new Map<string, Promise<ExtranetRankingsSyncPayload | null>>();
+
+export function clearExtranetRaceRankingsCache(discipline?: string): void {
+  if (!discipline) {
+    extranetRaceRankingsCache.clear();
+    return;
+  }
+  extranetRaceRankingsCache.delete(discipline.toUpperCase().trim());
+}
 
 function sanitizeExtranetRankingEntry(raw: unknown): ExtranetRankingEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -391,20 +404,45 @@ function sanitizeExtranetRankingEntry(raw: unknown): ExtranetRankingEntry | null
 
 export function ingestExtranetRankingsPayload(
   raw: Record<string, unknown>,
-): { accepted: boolean; reason?: string; discipline?: string; entryCount?: number; totalCount?: number } {
+): {
+  accepted: boolean;
+  reason?: string;
+  discipline?: string;
+  rankingType?: 'world' | 'race';
+  entryCount?: number;
+  totalCount?: number;
+} {
   const discipline = String(raw.discipline ?? '').toUpperCase().trim();
   if (!VALID_DISCIPLINES.has(discipline)) {
     return { accepted: false, reason: 'Invalid discipline. Expected MS, WS, MD, WD, or XD.' };
   }
 
+  const rankingType: 'world' | 'race' = raw.rankingType === 'race' ? 'race' : 'world';
+
   if (!Array.isArray(raw.entries)) {
     return { accepted: false, reason: 'Missing entries array.' };
   }
-  if (raw.entries.length === 0) {
-    return { accepted: false, reason: 'Entries array cannot be empty.' };
-  }
   if (raw.entries.length > 5000) {
     return { accepted: false, reason: 'Entries array exceeds maximum batch size (5000).' };
+  }
+
+  const seasonStatus: 'active' | 'awaiting_season' =
+    raw.seasonStatus === 'awaiting_season' ? 'awaiting_season' : 'active';
+  const seasonYear =
+    typeof raw.seasonYear === 'number' && Number.isFinite(raw.seasonYear) && raw.seasonYear >= 2027
+      ? Math.round(raw.seasonYear)
+      : WORLD_TOUR_RACE_SEASON_YEAR;
+  const latestPublishedDate =
+    typeof raw.latestPublishedDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(raw.latestPublishedDate.trim())
+      ? raw.latestPublishedDate.trim()
+      : null;
+
+  const isValidEmptyRacePreseason =
+    rankingType === 'race' && raw.entries.length === 0 && seasonStatus === 'awaiting_season';
+
+  if (raw.entries.length === 0 && !isValidEmptyRacePreseason) {
+    return { accepted: false, reason: 'Entries array cannot be empty.' };
   }
 
   const sanitized: ExtranetRankingEntry[] = [];
@@ -412,13 +450,13 @@ export function ingestExtranetRankingsPayload(
     const parsed = sanitizeExtranetRankingEntry(item);
     if (parsed) sanitized.push(parsed);
   }
-  if (sanitized.length === 0) {
+  if (sanitized.length === 0 && !isValidEmptyRacePreseason) {
     return { accepted: false, reason: 'No valid ranking entries found in payload.' };
   }
 
   const mode = raw.mode === 'merge' ? 'merge' : 'replace';
   const incomingTotal =
-    typeof raw.totalCount === 'number' && Number.isFinite(raw.totalCount) && raw.totalCount > 0
+    typeof raw.totalCount === 'number' && Number.isFinite(raw.totalCount) && raw.totalCount >= 0
       ? Math.min(20000, Math.round(raw.totalCount))
       : sanitized.length;
   const weekLabel =
@@ -433,6 +471,59 @@ export function ingestExtranetRankingsPayload(
     typeof raw.fetchedAt === 'string' && !Number.isNaN(Date.parse(raw.fetchedAt))
       ? raw.fetchedAt
       : new Date().toISOString();
+
+  // Official HSBC Race to Finals 2027 cache (isolated from World Rankings cache)
+  if (rankingType === 'race') {
+    const existingRace = extranetRaceRankingsCache.get(discipline)?.data ?? null;
+    let finalRaceEntries = sanitized;
+    let finalRaceTotal = Math.max(incomingTotal, sanitized.length);
+
+    if (mode === 'merge' && existingRace && existingRace.seasonStatus === 'active') {
+      const mergedMap = new Map<string, ExtranetRankingEntry>();
+      for (const e of existingRace.entries) {
+        mergedMap.set(entryIdentityKey(e.name, e.countryCode), e);
+      }
+      for (const e of sanitized) {
+        mergedMap.set(entryIdentityKey(e.name, e.countryCode), e);
+      }
+      finalRaceEntries = Array.from(mergedMap.values()).sort((a, b) => a.rank - b.rank);
+      finalRaceTotal = Math.max(existingRace.totalCount, incomingTotal, finalRaceEntries.length);
+    } else {
+      finalRaceEntries = [...sanitized].sort((a, b) => a.rank - b.rank);
+    }
+
+    const resolvedSeasonStatus: 'active' | 'awaiting_season' =
+      finalRaceEntries.length === 0 ? 'awaiting_season' : seasonStatus;
+
+    extranetRaceRankingsCache.set(discipline, {
+      expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
+      data: {
+        discipline: discipline as ExtranetDisciplineCode,
+        rankingType: 'race',
+        seasonYear,
+        seasonStatus: resolvedSeasonStatus,
+        latestPublishedDate: latestPublishedDate ?? asOfDate ?? existingRace?.latestPublishedDate ?? null,
+        totalCount: finalRaceTotal,
+        weekLabel:
+          weekLabel ??
+          (asOfDate
+            ? `Race to BWF World Tour Finals ${seasonYear} · ${asOfDate}`
+            : `Race to BWF World Tour Finals ${seasonYear}`),
+        asOfDate: resolvedSeasonStatus === 'active' ? (asOfDate ?? existingRace?.asOfDate ?? null) : null,
+        fetchedAt,
+        mode,
+        entries: finalRaceEntries,
+      },
+    });
+
+    return {
+      accepted: true,
+      discipline,
+      rankingType: 'race',
+      entryCount: finalRaceEntries.length,
+      totalCount: finalRaceTotal,
+    };
+  }
 
   const existing = extranetRankingsCache.get(discipline)?.data ?? null;
   let finalEntries = sanitized;
@@ -476,6 +567,7 @@ export function ingestExtranetRankingsPayload(
     expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
     data: {
       discipline: discipline as ExtranetDisciplineCode,
+      rankingType: 'world',
       totalCount: finalTotal,
       weekLabel: weekLabel ?? existing?.weekLabel ?? null,
       asOfDate: resolvedAsOfDate,
@@ -516,6 +608,7 @@ export function ingestExtranetRankingsPayload(
   return {
     accepted: true,
     discipline,
+    rankingType: 'world',
     entryCount: finalEntries.length,
     totalCount: finalTotal,
   };
@@ -564,6 +657,80 @@ async function loadExtranetRankings(
 
   extranetRankingsInFlight.set(discipline, task);
   return task;
+}
+
+async function loadExtranetRaceRankings(
+  discipline: string,
+  forceRefresh: boolean,
+): Promise<ExtranetRankingsSyncPayload | null> {
+  const cached = extranetRaceRankingsCache.get(discipline);
+  if (cached && cached.expiresAt > Date.now() && (!forceRefresh || !isChromiumClientRuntime())) {
+    return cached.data;
+  }
+
+  if (!isChromiumClientRuntime()) {
+    return cached?.data ?? null;
+  }
+
+  const inFlight = extranetRaceRankingsInFlight.get(discipline);
+  if (inFlight) return inFlight;
+
+  const task = fetchExtranetRaceRankingsForDiscipline(discipline as ExtranetDisciplineCode, {
+    targetCount: 500,
+    startPage: 1,
+  })
+    .then((payload) => {
+      if (payload) {
+        extranetRaceRankingsCache.set(discipline, {
+          expiresAt: Date.now() + WORLD_STATIC_TTL_MS,
+          data: payload,
+        });
+        return payload;
+      }
+      return cached?.data ?? null;
+    })
+    .catch(() => cached?.data ?? null)
+    .finally(() => {
+      extranetRaceRankingsInFlight.delete(discipline);
+    });
+
+  extranetRaceRankingsInFlight.set(discipline, task);
+  return task;
+}
+
+/**
+ * Converts official BWF Extranet HSBC Race to Finals entries to RankedEntry[] and applies
+ * the official BWF World Tour Finals qualification cutoff (Top 8 eligible, max 2 per Member Association).
+ */
+function buildOfficialRaceEntries(
+  discipline: string,
+  extranetEntries: ExtranetRankingEntry[],
+): RankedEntry[] {
+  const base = convertExtranetEntriesToRanked(discipline, extranetEntries).sort(
+    (a, b) => a.rank - b.rank || b.points - a.points,
+  );
+  const nationQuota = new Map<string, number>();
+  let qualifiedSlots = 0;
+
+  return base.map((entry) => {
+    const code = entry.countryCode || 'INT';
+    const nationCount = nationQuota.get(code) ?? 0;
+    let qualified = false;
+    let seed: string | null = null;
+
+    if (entry.points > 0 && qualifiedSlots < 8 && nationCount < 2) {
+      qualifiedSlots += 1;
+      nationQuota.set(code, nationCount + 1);
+      qualified = true;
+      seed = String(qualifiedSlots);
+    }
+
+    return {
+      ...entry,
+      qualified,
+      seed,
+    };
+  });
 }
 
 function convertExtranetEntriesToRanked(
@@ -1494,6 +1661,11 @@ function buildCountryFacets(entries: RankedEntry[]): CountryFacet[] {
 function buildSummary(entries: RankedEntry[], totalRankedCount: number): RankingSummary {
   const leader = entries[0] ?? null;
   const runnerUp = entries[1] ?? null;
+  const qualifiedEntries = entries.filter((e) => e.qualified);
+  const eighth =
+    qualifiedEntries.length >= 8
+      ? qualifiedEntries[7]
+      : entries.find((e) => e.rank === 8) ?? entries[Math.min(7, entries.length - 1)] ?? null;
   const tenth =
     entries.find((e) => e.rank === 10) ?? entries[Math.min(9, entries.length - 1)] ?? null;
 
@@ -1515,12 +1687,13 @@ function buildSummary(entries: RankedEntry[], totalRankedCount: number): Ranking
   return {
     leader,
     runnerUp,
+    eighth,
     tenth,
     biggestClimber,
     mostTitlesLeader,
     leadingNation,
     totalRankedCount,
-    qualifiedCount: entries.filter((e) => e.qualified).length,
+    qualifiedCount: qualifiedEntries.length,
     careerHighCount: entries.filter((e) => e.atCareerHigh).length,
   };
 }
@@ -1810,17 +1983,16 @@ export function handleRankings(
       // LIVE CALCULATED RANKING MODE (BWF Section 5.3.3.1 — strictly Official BWF Extranet baseline)
       if (mode === 'live') {
         const discKey = discipline as LiveDisciplineCode;
-        const [initialLiveWeek, extranetRankings, wikiMap, raceMap] =
+        const [initialLiveWeek, extranetRankings, wikiMap] =
           await Promise.all([
             loadLiveWeekDataset(forceRefresh),
             loadExtranetRankings(discipline, forceRefresh),
             loadWikiWorldMeta(false),
-            loadRaceSnapshot(false),
           ]);
 
         const extranetEntries = extranetRankings?.entries ?? [];
         const wikiEntries = wikiMap[discipline]?.entries ?? [];
-        const raceEntries = raceMap[discipline] ?? [];
+        const raceEntries: RankedEntry[] = [];
 
         if (extranetEntries.length === 0) {
           res.status(503).json({
@@ -2168,36 +2340,46 @@ export function handleRankings(
         return;
       }
 
-      // RACE MODE
+      // RACE MODE (Strictly Official BWF Extranet HSBC Race to Finals 2027 — zero Wikipedia fallback)
       if (mode === 'race') {
-        const [raceMap, wikiMap, extranetRankings] = await Promise.all([
-          loadRaceSnapshot(forceRefresh),
-          loadWikiWorldMeta(false),
-          loadExtranetRankings(discipline, false),
-        ]);
+        const extranetRace = await loadExtranetRaceRankings(discipline, forceRefresh);
+        const extranetRaceCachedRec = extranetRaceRankingsCache.get(discipline);
 
-        const baseRace = raceMap[discipline] ?? [];
-        const worldRef =
-          extranetRankings && extranetRankings.entries.length > 0
-            ? convertExtranetEntriesToRanked(discipline, extranetRankings.entries)
+        if (!extranetRace) {
+          res.status(503).json({
+            error:
+              `Unable to load official BWF World Tour Rankings (Race to BWF World Tour Finals ${WORLD_TOUR_RACE_SEASON_YEAR}) from BWF Extranet (extranet-lv.bwfbadminton.com). Wikipedia and third-party fallbacks are disabled.`,
+            code: 'BWF_EXTRANET_UNAVAILABLE',
+            extranetSyncStatus: {
+              rankingsFresh: false,
+              rankingsCount: 0,
+              rankingsComplete: false,
+              rankingsExpiresAt: null,
+            },
+          });
+          return;
+        }
+
+        const seasonYear = extranetRace.seasonYear ?? WORLD_TOUR_RACE_SEASON_YEAR;
+        const seasonStatus: 'active' | 'awaiting_season' =
+          extranetRace.entries.length === 0
+            ? 'awaiting_season'
+            : (extranetRace.seasonStatus ?? 'active');
+
+        const officialRaceEntries =
+          seasonStatus === 'active'
+            ? buildOfficialRaceEntries(discipline, extranetRace.entries)
             : [];
-        const enriched = baseRace.map((re) => {
-          const matchedWorld = findMatchingEntry(re.name, worldRef);
-          const matchedWiki = findMatchingEntry(re.name, wikiMap[discipline]?.entries ?? []);
-          return {
-            ...re,
-            points: matchedWorld?.points ?? re.points,
-            pointsDelta: matchedWorld?.pointsDelta ?? 0,
-            peakRank: matchedWiki?.peakRank ?? null,
-            peakDate: matchedWiki?.peakDate ?? null,
-            atCareerHigh: matchedWiki?.atCareerHigh ?? false,
-          };
-        });
 
-        const availableCountries = buildCountryFacets(enriched);
-        const summary = buildSummary(enriched, enriched.length);
+        const availableCountries = buildCountryFacets(officialRaceEntries);
+        const summary = buildSummary(
+          officialRaceEntries,
+          seasonStatus === 'active'
+            ? Math.max(extranetRace.totalCount, officialRaceEntries.length)
+            : 0,
+        );
 
-        const filtered = enriched.filter((entry) => {
+        const filtered = officialRaceEntries.filter((entry) => {
           if (country !== 'ALL' && entry.countryCode !== country) return false;
           if (!search) return true;
           return (
@@ -2214,12 +2396,19 @@ export function handleRankings(
         const safePage = Math.min(pageParam, totalPages);
         const startIdx = (safePage - 1) * pageSize;
 
+        const raceWeekLabel =
+          seasonStatus === 'awaiting_season'
+            ? `Race to BWF World Tour Finals ${seasonYear}`
+            : extranetRace.asOfDate
+              ? `Race to BWF World Tour Finals ${seasonYear} · ${extranetRace.asOfDate}`
+              : extranetRace.weekLabel || `Race to BWF World Tour Finals ${seasonYear}`;
+
         res.json({
           discipline,
           mode: 'race',
-          weekLabel: '2026 BWF World Tour Finals Race',
-          asOfDate: new Date().toISOString().slice(0, 10),
-          fetchedAt: new Date().toISOString(),
+          weekLabel: raceWeekLabel,
+          asOfDate: extranetRace.asOfDate ?? new Date().toISOString().slice(0, 10),
+          fetchedAt: extranetRace.fetchedAt ?? new Date().toISOString(),
           cached: !forceRefresh,
           page: safePage,
           pageSize,
@@ -2229,15 +2418,30 @@ export function handleRankings(
           entries: sorted.slice(startIdx, startIdx + pageSize),
           summary,
           availableCountries,
-          topEntries: enriched,
+          topEntries: officialRaceEntries.slice(0, 50),
+          raceMeta: {
+            seasonYear,
+            seasonStatus,
+            latestPublishedDate: extranetRace.latestPublishedDate ?? extranetRace.asOfDate ?? null,
+          },
+          extranetSyncStatus: {
+            rankingsFresh: Boolean(
+              extranetRaceCachedRec && extranetRaceCachedRec.expiresAt > Date.now(),
+            ),
+            rankingsCount: officialRaceEntries.length,
+            rankingsComplete:
+              seasonStatus === 'awaiting_season' ||
+              officialRaceEntries.length >= Math.min(extranetRace.totalCount, 300),
+            rankingsExpiresAt: extranetRaceCachedRec?.expiresAt ?? null,
+          },
           sources: [
+            {
+              title: `HSBC Race to Finals ${seasonYear} (BWF Official)`,
+              uri: 'https://bwfbadminton.com/rankings/?id=9',
+            },
             {
               title: 'BWF World Tour Rankings',
               uri: 'https://bwfworldtour.bwfbadminton.com/rankings/',
-            },
-            {
-              title: '2026 BWF World Tour Finals Standings',
-              uri: 'https://en.wikipedia.org/wiki/2026_BWF_World_Tour_Finals#Eligible_players',
             },
           ],
         });
@@ -2245,15 +2449,14 @@ export function handleRankings(
       }
 
       // WORLD RANKINGS MODE (Strictly Official BWF Extranet — no Wikipedia or third-party ranking fallback)
-      const [extranetRankings, wikiMap, raceMap] = await Promise.all([
+      const [extranetRankings, wikiMap] = await Promise.all([
         loadExtranetRankings(discipline, forceRefresh),
         loadWikiWorldMeta(false),
-        loadRaceSnapshot(false),
       ]);
 
       const extranetEntries = extranetRankings?.entries ?? [];
       const wikiEntries = wikiMap[discipline]?.entries ?? [];
-      const raceEntries = raceMap[discipline] ?? [];
+      const raceEntries: RankedEntry[] = [];
 
       if (extranetEntries.length === 0) {
         res.status(503).json({

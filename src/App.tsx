@@ -29,8 +29,10 @@ import type {
   WorkspaceView,
 } from './types/rankings';
 import {
+  EXTRANET_RACE_RANK_ID,
   clearExtranetPlayerDataCache,
   fetchExtranetCurrentWeekDataset,
+  fetchExtranetRaceRankingsForDiscipline,
   fetchExtranetRankingBreakdown,
   fetchExtranetRankingsForDiscipline,
   fetchExtranetRankingsPage,
@@ -163,6 +165,9 @@ export default function App() {
   const extranetRankingsSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
   const syncedRankingDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
   const failedRankingSyncAttemptRef = useRef<Map<DisciplineCode, number>>(new Map());
+  const extranetRaceSyncInFlightRef = useRef<Map<DisciplineCode, Promise<boolean>>>(new Map());
+  const syncedRaceDisciplinesRef = useRef<Map<DisciplineCode, number>>(new Map());
+  const failedRaceSyncAttemptRef = useRef<Map<DisciplineCode, number>>(new Map());
   const activeDisciplineRef = useRef<DisciplineCode>(activeDiscipline);
   activeDisciplineRef.current = activeDiscipline;
   const searchedExtranetKeysRef = useRef<Set<string>>(new Set());
@@ -549,6 +554,62 @@ export default function App() {
     [scheduleSyncRefresh, syncActiveExtranetBreakdowns],
   );
 
+  const syncClientExtranetRaceRankings = useCallback(
+    async (
+      discipline: DisciplineCode,
+      options: { force?: boolean; notifyOnStage1?: boolean } = {},
+    ): Promise<boolean> => {
+      if (isCapacitorNativeContext() || isChromeExtensionContext()) {
+        return false;
+      }
+      const lastSyncedAt = syncedRaceDisciplinesRef.current.get(discipline) ?? 0;
+      if (!options.force && Date.now() - lastSyncedAt < 3 * 60 * 1000) {
+        return false;
+      }
+      const existingInFlight = extranetRaceSyncInFlightRef.current.get(discipline);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+      const task = (async () => {
+        try {
+          const payload = await fetchExtranetRaceRankingsForDiscipline(discipline, {
+            targetCount: 300,
+            startPage: 1,
+          });
+          if (!payload) {
+            failedRaceSyncAttemptRef.current.set(discipline, Date.now());
+            return false;
+          }
+          const res = await apiFetch('/api/rankings/extranet-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...payload, rankingType: 'race' }),
+          });
+          if (!res.ok) {
+            failedRaceSyncAttemptRef.current.set(discipline, Date.now());
+            return false;
+          }
+          failedRaceSyncAttemptRef.current.delete(discipline);
+          syncedRaceDisciplinesRef.current.set(discipline, Date.now());
+          invalidateApiCache('/api/rankings');
+          if (options.notifyOnStage1 !== false) {
+            scheduleSyncRefresh(true);
+          }
+          return true;
+        } catch (err) {
+          failedRaceSyncAttemptRef.current.set(discipline, Date.now());
+          console.warn('[ShuttleRank] BWF Extranet Race sync failed:', err);
+          return false;
+        }
+      })().finally(() => {
+        extranetRaceSyncInFlightRef.current.delete(discipline);
+      });
+      extranetRaceSyncInFlightRef.current.set(discipline, task);
+      return task;
+    },
+    [scheduleSyncRefresh],
+  );
+
   const fetchCurrentWeekTournaments = useCallback(
     async (forceRefresh = false): Promise<CurrentWeekResponse | null> => {
       setWeekLoading(true);
@@ -627,27 +688,35 @@ export default function App() {
       setCurrentError(null);
 
       try {
-        // On Web, ensure official BWF Extranet Page 1 (Top 100) is synced before requesting
-        // /api/rankings so Live & Official World tabs only ever display authoritative BWF data.
+        // On Web, ensure official BWF Extranet rankings (World or Race to Finals 2027) are synced
+        // before requesting /api/rankings so all tabs display strictly authoritative BWF data.
         let attemptedSyncThisCall = false;
-        const lastDisciplineSyncAt =
-          syncedRankingDisciplinesRef.current.get(paramsObj.discipline) ?? 0;
+        const isRaceMode = paramsObj.mode === 'race';
+        const lastDisciplineSyncAt = isRaceMode
+          ? (syncedRaceDisciplinesRef.current.get(paramsObj.discipline) ?? 0)
+          : (syncedRankingDisciplinesRef.current.get(paramsObj.discipline) ?? 0);
         const disciplineNeedsSync =
           lastDisciplineSyncAt === 0 || Date.now() - lastDisciplineSyncAt >= 3 * 60 * 1000;
         if (
-          paramsObj.mode !== 'race' &&
           !isCapacitorNativeContext() &&
           !isChromeExtensionContext() &&
           disciplineNeedsSync
         ) {
-          const lastFailedAt = failedRankingSyncAttemptRef.current.get(paramsObj.discipline) ?? 0;
+          const lastFailedAt = isRaceMode
+            ? (failedRaceSyncAttemptRef.current.get(paramsObj.discipline) ?? 0)
+            : (failedRankingSyncAttemptRef.current.get(paramsObj.discipline) ?? 0);
           if (paramsObj.forceRefresh || Date.now() - lastFailedAt > 12_000) {
             attemptedSyncThisCall = true;
             let syncCompletedBeforeTimeout = false;
-            const syncPromise = syncClientExtranetRankings(paramsObj.discipline, {
-              force: Boolean(paramsObj.forceRefresh),
-              notifyOnStage1: false,
-            });
+            const syncPromise = isRaceMode
+              ? syncClientExtranetRaceRankings(paramsObj.discipline, {
+                  force: Boolean(paramsObj.forceRefresh),
+                  notifyOnStage1: false,
+                })
+              : syncClientExtranetRankings(paramsObj.discipline, {
+                  force: Boolean(paramsObj.forceRefresh),
+                  notifyOnStage1: false,
+                });
             await Promise.race([
               syncPromise.then(() => {
                 syncCompletedBeforeTimeout = true;
@@ -703,15 +772,23 @@ export default function App() {
           response.status === 503 &&
           payload?.code === 'BWF_EXTRANET_UNAVAILABLE' &&
           !attemptedSyncThisCall &&
-          paramsObj.mode !== 'race' &&
           !isCapacitorNativeContext() &&
           !isChromeExtensionContext()
         ) {
-          syncedRankingDisciplinesRef.current.delete(paramsObj.discipline);
-          const reSynced = await syncClientExtranetRankings(paramsObj.discipline, {
-            force: true,
-            notifyOnStage1: false,
-          });
+          if (isRaceMode) {
+            syncedRaceDisciplinesRef.current.delete(paramsObj.discipline);
+          } else {
+            syncedRankingDisciplinesRef.current.delete(paramsObj.discipline);
+          }
+          const reSynced = isRaceMode
+            ? await syncClientExtranetRaceRankings(paramsObj.discipline, {
+                force: true,
+                notifyOnStage1: false,
+              })
+            : await syncClientExtranetRankings(paramsObj.discipline, {
+                force: true,
+                notifyOnStage1: false,
+              });
           if (controller.signal.aborted) return;
           if (reSynced) {
             invalidateApiCache('/api/rankings');
@@ -736,15 +813,25 @@ export default function App() {
         setCurrentData(typedPayload);
 
         // Server-freshness gated Extranet rankings & breakdowns sync:
-        // Whenever the server does not hold fresh Extranet rankings (e.g. cold start or server
-        // restart), force a fresh client->server sync (throttled only after recent failures).
-        if (
-          paramsObj.mode !== 'race' &&
-          !isCapacitorNativeContext() &&
-          !isChromeExtensionContext()
-        ) {
+        if (!isCapacitorNativeContext() && !isChromeExtensionContext()) {
           const syncStatus = typedPayload.extranetSyncStatus;
-          if (syncStatus && !syncStatus.rankingsFresh) {
+          if (isRaceMode) {
+            if (syncStatus && !syncStatus.rankingsFresh) {
+              syncedRaceDisciplinesRef.current.delete(paramsObj.discipline);
+              const lastFailedAt = failedRaceSyncAttemptRef.current.get(paramsObj.discipline) ?? 0;
+              if (Date.now() - lastFailedAt > 12_000) {
+                void syncClientExtranetRaceRankings(paramsObj.discipline, { force: true }).then(
+                  (synced) => {
+                    if (synced && activeDisciplineRef.current === paramsObj.discipline) {
+                      scheduleSyncRefresh(true);
+                    }
+                  },
+                );
+              }
+            } else if (syncStatus?.rankingsFresh) {
+              syncedRaceDisciplinesRef.current.set(paramsObj.discipline, Date.now());
+            }
+          } else if (syncStatus && !syncStatus.rankingsFresh) {
             syncedRankingDisciplinesRef.current.delete(paramsObj.discipline);
             const lastFailedAt = failedRankingSyncAttemptRef.current.get(paramsObj.discipline) ?? 0;
             if (Date.now() - lastFailedAt > 12_000) {
@@ -768,19 +855,20 @@ export default function App() {
           }
         }
 
-        // If a player search returned 0 local matches (e.g. ranked beyond Top 500), query BWF Extranet
-        // directly using searchKey and merge those official entries into the server cache.
+        // If a player search returned 0 local matches, query BWF Extranet directly using searchKey
+        // and merge those official entries into the server cache (skipped for pre-season empty Race).
         if (
           paramsObj.search.length >= 3 &&
-          paramsObj.mode !== 'race' &&
           typedPayload.entries.length === 0 &&
+          (!isRaceMode || typedPayload.raceMeta?.seasonStatus === 'active') &&
           !isCapacitorNativeContext() &&
           !isChromeExtensionContext()
         ) {
-          const searchCacheKey = `${paramsObj.discipline}:${paramsObj.search.toLowerCase()}`;
+          const searchCacheKey = `${isRaceMode ? 'race' : 'world'}:${paramsObj.discipline}:${paramsObj.search.toLowerCase()}`;
           if (!searchedExtranetKeysRef.current.has(searchCacheKey)) {
             searchedExtranetKeysRef.current.add(searchCacheKey);
             void fetchExtranetRankingsPage(paramsObj.discipline, {
+              ...(isRaceMode ? { rankId: EXTRANET_RACE_RANK_ID } : {}),
               page: 1,
               pageKey: 50,
               searchKey: paramsObj.search,
@@ -793,6 +881,7 @@ export default function App() {
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     discipline: paramsObj.discipline,
+                    rankingType: isRaceMode ? 'race' : 'world',
                     totalCount: pageRes.totalCount,
                     weekLabel: pageRes.weekLabel,
                     asOfDate: pageRes.asOfDate,
@@ -878,6 +967,7 @@ export default function App() {
     [
       scheduleSyncRefresh,
       syncActiveExtranetBreakdowns,
+      syncClientExtranetRaceRankings,
       syncClientExtranetRankings,
       syncExtranetBreakdownsForEntries,
     ],
@@ -1074,6 +1164,8 @@ export default function App() {
       try {
         failedRankingSyncAttemptRef.current.delete(activeDiscipline);
         syncedRankingDisciplinesRef.current.delete(activeDiscipline);
+        failedRaceSyncAttemptRef.current.delete(activeDiscipline);
+        syncedRaceDisciplinesRef.current.delete(activeDiscipline);
         clearExtranetPlayerDataCache(activeDiscipline);
         const bdPrefix = `${activeDiscipline}:`;
         for (const key of syncedBreakdownKeysRef.current) {
@@ -1082,10 +1174,16 @@ export default function App() {
         // Bound the client->server Extranet sync so Refresh responds within seconds rather than
         // blocking on dozens of individual breakdown requests; breakdowns stream in right after.
         let rankingsSyncDone = false;
-        const rankingsSyncPromise = syncClientExtranetRankings(activeDiscipline, {
-          force: true,
-          notifyOnStage1: false,
-        });
+        const rankingsSyncPromise =
+          rankingMode === 'race'
+            ? syncClientExtranetRaceRankings(activeDiscipline, {
+                force: true,
+                notifyOnStage1: false,
+              })
+            : syncClientExtranetRankings(activeDiscipline, {
+                force: true,
+                notifyOnStage1: false,
+              });
         await Promise.all([
           Promise.race([
             rankingsSyncPromise.then(() => {
@@ -1093,7 +1191,9 @@ export default function App() {
             }),
             sleep(6000),
           ]),
-          Promise.race([syncClientExtranet(), sleep(6000)]),
+          rankingMode === 'race'
+            ? Promise.resolve()
+            : Promise.race([syncClientExtranet(), sleep(6000)]),
         ]);
         if (!rankingsSyncDone) {
           void rankingsSyncPromise.then((ok) => {
@@ -1122,8 +1222,10 @@ export default function App() {
         manualRefreshingRef.current = false;
         setIsManualRefreshing(false);
       }
-      // Refresh exact 52-week breakdowns non-blocking in the background (updates UI via scheduleSyncRefresh)
-      void syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
+      if (rankingMode !== 'race') {
+        // Refresh exact 52-week breakdowns non-blocking in the background (updates UI via scheduleSyncRefresh)
+        void syncActiveExtranetBreakdowns(activeDiscipline, { force: true });
+      }
     })();
   }, [
     activeDiscipline,
@@ -1136,10 +1238,12 @@ export default function App() {
     sortField,
     sortDirection,
     syncClientExtranet,
+    syncClientExtranetRaceRankings,
     syncClientExtranetRankings,
     syncActiveExtranetBreakdowns,
     fetchCurrentWeekTournaments,
     fetchRankings,
+    scheduleSyncRefresh,
   ]);
 
   // Combine topEntries + current page entries (deduplicated) for H2H & Dossier lookups
@@ -1283,6 +1387,7 @@ export default function App() {
                 mode={rankingMode}
                 weekLabel={currentData?.weekLabel ?? t('app.calculatingLiveStandings')}
                 summary={currentData?.summary ?? null}
+                raceMeta={currentData?.raceMeta}
                 activePlayersCount={currentData?.liveMeta?.activePlayersCount ?? 0}
                 activeTournamentsCount={
                   currentData?.liveMeta?.activeTournamentsCount ??
@@ -1309,6 +1414,7 @@ export default function App() {
                 leaderPoints={currentData?.summary?.leader?.points ?? 1}
                 sources={currentData?.sources ?? []}
                 availableCountries={currentData?.availableCountries ?? []}
+                raceMeta={currentData?.raceMeta}
                 page={currentData?.page ?? page}
                 pageSize={pageSize}
                 totalCount={currentData?.totalCount ?? 0}

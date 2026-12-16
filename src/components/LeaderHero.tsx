@@ -4,6 +4,7 @@ import heroArenaImg from '../assets/images/hero_badminton_arena_1795925425070.we
 import { DISCIPLINES } from '../types/rankings';
 import type {
   DisciplineCode,
+  RaceMeta,
   RankedEntry,
   RankingMode,
   RankingSummary,
@@ -17,6 +18,7 @@ interface LeaderHeroProps {
   mode: RankingMode;
   weekLabel: string;
   summary: RankingSummary | null;
+  raceMeta?: RaceMeta;
   activePlayersCount?: number;
   activeTournamentsCount?: number;
   loading: boolean;
@@ -28,6 +30,7 @@ export const LeaderHero = memo(function LeaderHero({
   mode,
   weekLabel,
   summary,
+  raceMeta,
   activePlayersCount = 0,
   activeTournamentsCount = 0,
   loading,
@@ -49,11 +52,12 @@ export const LeaderHero = memo(function LeaderHero({
 
   const leader = summary?.leader ?? null;
   const runnerUp = summary?.runnerUp ?? null;
+  const eighth = summary?.eighth ?? null;
   const tenth = summary?.tenth ?? null;
   const biggestClimber = summary?.biggestClimber ?? null;
-  const mostTitlesLeader = summary?.mostTitlesLeader ?? null;
   const leadingNation = summary?.leadingNation ?? null;
   const totalRankedCount = summary?.totalRankedCount ?? 0;
+  const raceSeasonYear = raceMeta?.seasonYear ?? 2027;
 
   const leadMargin =
     leader && runnerUp && leader.points > 0 && runnerUp.points > 0
@@ -128,7 +132,7 @@ export const LeaderHero = memo(function LeaderHero({
                   <span className="text-label text-[#d3e0d9]">
                     {disciplineLabel}
                   </span>
-                  {leadMargin !== null && isPointsMode && (
+                  {leadMargin !== null && (
                     <>
                       <span className="text-white/40" aria-hidden="true">·</span>
                       <span className="tabular-nums text-label font-semibold text-[#5ae4b3]">
@@ -136,14 +140,12 @@ export const LeaderHero = memo(function LeaderHero({
                       </span>
                     </>
                   )}
-                  {mode === 'race' && (
+                  {mode === 'race' && typeof leader.tournamentsCount === 'number' && (
                     <>
                       <span className="text-white/40" aria-hidden="true">·</span>
                       <span className="tabular-nums text-label font-semibold text-[#5ae4b3]">
                         {t('hero.raceRecord', {
-                          titles: leader.seasonTitles,
-                          finals: leader.seasonFinals,
-                          semis: leader.seasonSemis,
+                          count: leader.tournamentsCount,
                         })}
                       </span>
                     </>
@@ -152,7 +154,7 @@ export const LeaderHero = memo(function LeaderHero({
 
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-[#b6c9bf] tabular-nums">
                   <span>{localizedWeekLabel}</span>
-                  {totalRankedCount > 0 && isPointsMode && (
+                  {totalRankedCount > 0 && (
                     <>
                       <span className="hidden sm:inline text-white/35" aria-hidden="true">·</span>
                       <span className="hidden sm:inline">
@@ -160,7 +162,7 @@ export const LeaderHero = memo(function LeaderHero({
                       </span>
                     </>
                   )}
-                  {leader.peakDate && (
+                  {leader.peakDate && isPointsMode && (
                     <>
                       <span className="hidden sm:inline text-white/35" aria-hidden="true">·</span>
                       <span className="hidden sm:inline">
@@ -176,10 +178,12 @@ export const LeaderHero = memo(function LeaderHero({
             ) : (
               <>
                 <h1 className="font-display text-[clamp(2.125rem,4.2vw,3.35rem)] font-extrabold tracking-[-0.025em] text-white leading-[0.96]">
-                  {t('hero.fallbackTitle', { discipline: disciplineLabel })}
+                  {mode === 'race'
+                    ? t('hero.raceFallbackTitle', { year: raceSeasonYear })
+                    : t('hero.fallbackTitle', { discipline: disciplineLabel })}
                 </h1>
                 <p className="text-label text-[#b6c9bf] tabular-nums">
-                  {localizedWeekLabel}
+                  {mode === 'race' ? `${disciplineLabel} · ${localizedWeekLabel}` : localizedWeekLabel}
                 </p>
               </>
             )}
@@ -191,12 +195,12 @@ export const LeaderHero = memo(function LeaderHero({
                 <p className="text-label text-[#c3d2ca]">
                   {mode === 'live'
                     ? t('hero.pointsLabel.live')
-                    : mode === 'world' || leader.points > 0
-                      ? t('hero.pointsLabel.official')
-                      : t('hero.pointsLabel.titles')}
+                    : mode === 'race'
+                      ? t('hero.pointsLabel.race')
+                      : t('hero.pointsLabel.official')}
                 </p>
                 <p className="font-display text-[clamp(2rem,3.4vw,2.75rem)] font-extrabold tabular-nums text-white leading-none tracking-[-0.02em] mt-1">
-                  {leader.points > 0 ? formatPoints(leader.points) : leader.seasonTitles}
+                  {formatPoints(leader.points)}
                 </p>
               </div>
               <button
@@ -269,16 +273,13 @@ export const LeaderHero = memo(function LeaderHero({
                 {tenth ? `#${tenth.rank} ${tenth.name}` : t('hero.stat2.pointsFallback')}
               </p>
             </>
-          ) : mostTitlesLeader ? (
+          ) : eighth ? (
             <>
-              <p className="mt-1 text-heading font-bold text-[var(--text-primary)] leading-tight truncate">
-                {mostTitlesLeader.name}
+              <p className="mt-1 text-heading font-bold tabular-nums text-[var(--text-primary)] leading-tight">
+                {formatPoints(eighth.points)}
               </p>
-              <p className="mt-1 text-label font-semibold tabular-nums text-[var(--status-up)] truncate">
-                {t('hero.stat2.raceMeta', {
-                  titles: mostTitlesLeader.seasonTitles,
-                  finals: mostTitlesLeader.seasonFinals,
-                })}
+              <p className="mt-1 text-label text-[var(--text-muted)] truncate">
+                #{eighth.rank} {eighth.name}
               </p>
             </>
           ) : (
@@ -303,7 +304,7 @@ export const LeaderHero = memo(function LeaderHero({
           </p>
           {loading && !summary ? (
             <div className="mt-2 h-6 w-28 rounded bg-[var(--surface-subtle)] animate-pulse" />
-          ) : isPointsMode && biggestClimber ? (
+          ) : biggestClimber ? (
             <>
               <p className="mt-1 text-heading font-bold text-[var(--text-primary)] leading-tight truncate">
                 {biggestClimber.name}
@@ -313,6 +314,15 @@ export const LeaderHero = memo(function LeaderHero({
                   spots: biggestClimber.rankChange,
                   rank: biggestClimber.rank,
                 })}
+              </p>
+            </>
+          ) : mode === 'race' ? (
+            <>
+              <p className="mt-1 text-heading font-bold tabular-nums text-[var(--text-primary)] leading-tight">
+                {formatPoints(totalRankedCount)}
+              </p>
+              <p className="mt-1 text-label text-[var(--text-muted)] truncate">
+                {t('hero.stat3.racePoolSub', { code: disciplineInfo.shortLabel })}
               </p>
             </>
           ) : (

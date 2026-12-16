@@ -864,6 +864,10 @@ export async function fetchExtranetCurrentWeekDataset(
 // DIRECT BWF EXTRANET WORLD RANKINGS (`/api/vue-rankingtable`)
 // ============================================================================
 
+export const EXTRANET_WORLD_RANK_ID = 2;
+export const EXTRANET_RACE_RANK_ID = 9;
+export const WORLD_TOUR_RACE_SEASON_YEAR = 2027;
+
 export const EXTRANET_RANKING_CATEGORIES: Record<
   ExtranetDisciplineCode,
   { catId: number; doubles: boolean }
@@ -874,6 +878,31 @@ export const EXTRANET_RANKING_CATEGORIES: Record<
   WD: { catId: 9, doubles: true },
   XD: { catId: 10, doubles: true },
 };
+
+// Official BWF World Tour Rankings / HSBC Race to Finals (`rankId=9`) primary category IDs
+export const EXTRANET_RACE_CATEGORIES: Record<
+  ExtranetDisciplineCode,
+  { catId: number; doubles: boolean }
+> = {
+  MS: { catId: 47, doubles: false },
+  WS: { catId: 48, doubles: false },
+  MD: { catId: 49, doubles: true },
+  WD: { catId: 50, doubles: true },
+  XD: { catId: 51, doubles: true },
+};
+
+const DISCIPLINE_ORDER: ExtranetDisciplineCode[] = ['MS', 'WS', 'MD', 'WD', 'XD'];
+const resolvedRaceCatIds: Partial<Record<ExtranetDisciplineCode, number>> = {};
+
+export function clearResolvedRaceCatIds(): void {
+  for (const d of DISCIPLINE_ORDER) {
+    delete resolvedRaceCatIds[d];
+  }
+}
+
+export function getResolvedRaceCatId(discipline: ExtranetDisciplineCode): number {
+  return resolvedRaceCatIds[discipline] ?? EXTRANET_RACE_CATEGORIES[discipline].catId;
+}
 
 export interface ExtranetRankingEntry {
   rank: number;
@@ -896,10 +925,15 @@ export interface ExtranetRankingsPageResult {
   weekLabel: string | null;
   asOfDate: string | null;
   entries: ExtranetRankingEntry[];
+  firstRawRow?: Record<string, unknown> | null;
 }
 
 export interface ExtranetRankingsSyncPayload {
   discipline: ExtranetDisciplineCode;
+  rankingType?: 'world' | 'race';
+  seasonYear?: number;
+  seasonStatus?: 'active' | 'awaiting_season';
+  latestPublishedDate?: string | null;
   totalCount: number;
   weekLabel: string | null;
   asOfDate: string | null;
@@ -1413,11 +1447,14 @@ export function parseExtranetRankingTableResponse(
   discipline: ExtranetDisciplineCode,
   page: number,
   pageKey: number,
+  options: { cachePlayerData?: boolean; rankId?: number } = {},
 ): ExtranetRankingsPageResult {
   const root = asRecord(json);
   const resultsObj = asRecord(root?.results);
   const dataObj = asRecord(root?.data);
   const isDoubles = EXTRANET_RANKING_CATEGORIES[discipline].doubles;
+  const shouldCachePlayers = options.cachePlayerData !== false;
+  const isRaceTable = options.rankId === EXTRANET_RACE_RANK_ID;
 
   const candidateContainers: Array<{ value: unknown; metaObj: UnknownRecord | null }> = [
     { value: resultsObj?.data, metaObj: resultsObj },
@@ -1449,8 +1486,10 @@ export function parseExtranetRankingTableResponse(
       const row = parseExtranetRankingRow(rawRow, isDoubles);
       if (row) {
         parsed.push(row);
-        const rec = asRecord(rawRow);
-        if (rec) cacheExtranetPlayerData(discipline, row.name, rec, row.countryCode);
+        if (shouldCachePlayers) {
+          const rec = asRecord(rawRow);
+          if (rec) cacheExtranetPlayerData(discipline, row.name, rec, row.countryCode);
+        }
       }
     }
     if (parsed.length > 0) {
@@ -1542,13 +1581,17 @@ export function parseExtranetRankingTableResponse(
     (typeof firstRawRow?.date === 'string' && firstRawRow.date) ||
     '';
   const asOfDate = extractIsoDate(rawDate) || null;
-  if (asOfDate) {
+  if (asOfDate && !isRaceTable) {
     setExtranetOfficialRankingsDate(asOfDate);
   }
   const weekLabel =
     (typeof pubObj?.name === 'string' && pubObj.name.trim()) ||
     (typeof root?.week === 'string' && root.week.trim()) ||
-    (asOfDate ? `BWF World Rankings · ${asOfDate}` : null);
+    (asOfDate
+      ? isRaceTable
+        ? `Race to BWF World Tour Finals ${WORLD_TOUR_RACE_SEASON_YEAR} · ${asOfDate}`
+        : `BWF World Rankings · ${asOfDate}`
+      : null);
 
   return {
     discipline,
@@ -1559,16 +1602,19 @@ export function parseExtranetRankingTableResponse(
     weekLabel,
     asOfDate,
     entries,
+    firstRawRow,
   };
 }
 
 /**
  * Fetches a single page from the official BWF Extranet rankings table endpoint:
- * `GET https://extranet-lv.bwfbadminton.com/api/vue-rankingtable?rankId=2&catId=...&publicationId=0&doubles=...&searchKey=...&pageKey=...&page=...&drawCount=...`
+ * `GET https://extranet-lv.bwfbadminton.com/api/vue-rankingtable?rankId=...&catId=...&publicationId=0&doubles=...&searchKey=...&pageKey=...&page=...&drawCount=...`
  */
 export async function fetchExtranetRankingsPage(
   discipline: ExtranetDisciplineCode,
   options: {
+    rankId?: number;
+    catId?: number;
     page?: number;
     pageKey?: number;
     searchKey?: string;
@@ -1579,6 +1625,16 @@ export async function fetchExtranetRankingsPage(
   const cat = EXTRANET_RANKING_CATEGORIES[discipline];
   if (!cat) return null;
 
+  const rankId =
+    typeof options.rankId === 'number' && Number.isFinite(options.rankId) && options.rankId > 0
+      ? Math.floor(options.rankId)
+      : EXTRANET_WORLD_RANK_ID;
+  const effectiveCatId =
+    typeof options.catId === 'number' && Number.isFinite(options.catId) && options.catId > 0
+      ? Math.floor(options.catId)
+      : rankId === EXTRANET_RACE_RANK_ID
+        ? getResolvedRaceCatId(discipline)
+        : cat.catId;
   const page = Math.max(1, Math.floor(options.page ?? 1));
   const pageKey = Math.max(10, Math.min(200, Math.floor(options.pageKey ?? 100)));
   const searchKey = (options.searchKey ?? '').trim();
@@ -1589,8 +1645,8 @@ export async function fetchExtranetRankingsPage(
       : dynamicDrawCount;
 
   const params = new URLSearchParams({
-    rankId: '2',
-    catId: String(cat.catId),
+    rankId: String(rankId),
+    catId: String(effectiveCatId),
     publicationId: '0',
     doubles: cat.doubles ? 'true' : 'false',
     searchKey,
@@ -1622,10 +1678,13 @@ export async function fetchExtranetRankingsPage(
     }
 
     const json = (await res.json()) as unknown;
-    const parsed = parseExtranetRankingTableResponse(json, discipline, page, pageKey);
+    const parsed = parseExtranetRankingTableResponse(json, discipline, page, pageKey, {
+      cachePlayerData: rankId === EXTRANET_WORLD_RANK_ID,
+      rankId,
+    });
     if (parsed.entries.length > 0) {
       lastExtranetFetchError = null;
-    } else if (!searchKey) {
+    } else if (!searchKey && rankId === EXTRANET_WORLD_RANK_ID) {
       lastExtranetFetchError = 'Empty ranking table returned by extranet-lv.bwfbadminton.com';
     }
     return parsed;
@@ -1757,8 +1816,372 @@ export async function fetchExtranetRankingsForDiscipline(
 
   return {
     discipline,
+    rankingType: 'world',
     totalCount: Math.max(firstPage.totalCount, entries.length),
     weekLabel: firstPage.weekLabel,
+    asOfDate: firstPage.asOfDate,
+    fetchedAt: new Date().toISOString(),
+    mode: startPage === 1 ? 'replace' : 'merge',
+    pageKey: activePageKey,
+    lastPage: firstPage.lastPage,
+    nextPage,
+    entries,
+  };
+}
+
+/**
+ * Determines whether an official BWF Extranet HSBC Race to Finals response (`rankId=9`)
+ * is active or empty/awaiting publication.
+ * Note: BWF's official World Tour Rankings (`bwfbadminton.com/rankings/?id=9`) starts the next
+ * season's Race immediately after the prior Finals cutoff (including late-November / December
+ * World Tour tournaments), so ANY non-empty official `rankId=9` publication MUST be displayed
+ * verbatim as active rather than discarded by a calendar-year boundary check.
+ */
+export function detectRaceSeasonStatus(input: {
+  entriesCount?: number;
+  asOfDate?: string | null;
+  weekLabel?: string | null;
+  breakdownDates?: Array<string | null | undefined>;
+  targetYear?: number;
+  now?: Date;
+}): 'active' | 'awaiting_season' {
+  if (typeof input.entriesCount === 'number') {
+    return input.entriesCount > 0 ? 'active' : 'awaiting_season';
+  }
+  return 'active';
+}
+
+function matchesRaceDisciplineFormat(
+  entries: ExtranetRankingEntry[],
+  isDoubles: boolean,
+): boolean {
+  if (entries.length === 0) return false;
+  const sample = entries.slice(0, Math.min(10, entries.length));
+  const slashCount = sample.filter((e) => e.name.includes(' / ')).length;
+  return isDoubles ? slashCount >= Math.ceil(sample.length * 0.5) : slashCount <= Math.floor(sample.length * 0.2);
+}
+
+function cacheRaceCatIdBlockFromMatch(
+  discipline: ExtranetDisciplineCode,
+  matchedCatId: number,
+): void {
+  const idx = DISCIPLINE_ORDER.indexOf(discipline);
+  if (idx < 0) return;
+  const base = matchedCatId - idx;
+  if (base >= 1) {
+    for (let i = 0; i < DISCIPLINE_ORDER.length; i++) {
+      resolvedRaceCatIds[DISCIPLINE_ORDER[i]] = base + i;
+    }
+  } else {
+    resolvedRaceCatIds[discipline] = matchedCatId;
+  }
+}
+
+function extractCategoriesFromExtranetMeta(
+  node: unknown,
+  depth = 0,
+): Partial<Record<ExtranetDisciplineCode, number>> {
+  const found: Partial<Record<ExtranetDisciplineCode, number>> = {};
+  if (depth > 4 || !node || typeof node !== 'object') return found;
+
+  const mapNameToDiscipline = (rawName: string): ExtranetDisciplineCode | null => {
+    const lower = rawName.toLowerCase().trim();
+    if (!lower || /junior|para|wheelchair|team|u19/.test(lower)) return null;
+    if (/\bmen'?s?\s+singles\b|^ms$/.test(lower)) return 'MS';
+    if (/\bwomen'?s?\s+singles\b|^ws$/.test(lower)) return 'WS';
+    if (/\bmen'?s?\s+doubles\b|^md$/.test(lower)) return 'MD';
+    if (/\bwomen'?s?\s+doubles\b|^wd$/.test(lower)) return 'WD';
+    if (/\bmixed\s+doubles\b|^xd$/.test(lower)) return 'XD';
+    return null;
+  };
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const id = parseLooseInt(rec.id ?? rec.cat_id ?? rec.catId ?? rec.category_id);
+      const label = cleanText(rec.name ?? rec.title ?? rec.category_name ?? rec.slug ?? rec.code);
+      if (id !== null && id > 0 && label) {
+        const disc = mapNameToDiscipline(label);
+        if (disc && !found[disc]) found[disc] = id;
+      }
+      if (Object.keys(found).length < 5) {
+        const nested = extractCategoriesFromExtranetMeta(rec, depth + 1);
+        for (const [k, v] of Object.entries(nested)) {
+          const dk = k as ExtranetDisciplineCode;
+          if (v && !found[dk]) found[dk] = v;
+        }
+      }
+    }
+    return found;
+  }
+
+  const rec = asRecord(node);
+  if (!rec) return found;
+  for (const val of Object.values(rec)) {
+    if (!val || typeof val !== 'object') continue;
+    const child = extractCategoriesFromExtranetMeta(val, depth + 1);
+    for (const [k, v] of Object.entries(child)) {
+      const dk = k as ExtranetDisciplineCode;
+      if (v && !found[dk]) found[dk] = v;
+    }
+  }
+  return found;
+}
+
+async function discoverRaceCategoriesFromExtranet(
+  signal?: AbortSignal,
+): Promise<Partial<Record<ExtranetDisciplineCode, number>>> {
+  const endpoints = [
+    `${BWF_EXTRANET_BASE}/api/vue-ranking-categories?rankId=${EXTRANET_RACE_RANK_ID}`,
+    `${BWF_EXTRANET_BASE}/api/vue-rankingcategories?rankId=${EXTRANET_RACE_RANK_ID}`,
+    `${BWF_EXTRANET_BASE}/api/vue-ranking?rankId=${EXTRANET_RACE_RANK_ID}`,
+  ];
+  const results = await Promise.all(
+    endpoints.map(async (url) => {
+      try {
+        const res = await bwfExtranetFetch(url, { signal });
+        if (!res.ok) return {};
+        const json = (await res.json()) as unknown;
+        return extractCategoriesFromExtranetMeta(json);
+      } catch {
+        return {};
+      }
+    }),
+  );
+  const merged: Partial<Record<ExtranetDisciplineCode, number>> = {};
+  for (const r of results) {
+    for (const [k, v] of Object.entries(r)) {
+      const dk = k as ExtranetDisciplineCode;
+      if (v && !merged[dk]) merged[dk] = v;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Fetches official BWF World Tour Rankings (HSBC Race to Finals 2027) directly from BWF Extranet
+ * (`rankId=9`, corresponding to `https://bwfbadminton.com/rankings/?id=9`).
+ * Auto-resolves the exact official `catId` for `rankId=9` (checking `47..51`, `6..10`, Extranet
+ * category metadata, and secondary category blocks) and never falls back to Wikipedia or mirrors.
+ */
+export async function fetchExtranetRaceRankingsForDiscipline(
+  discipline: ExtranetDisciplineCode,
+  options: {
+    targetCount?: number;
+    startPage?: number;
+    pageKey?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ExtranetRankingsSyncPayload | null> {
+  const targetCount = Math.max(50, Math.min(2000, Math.floor(options.targetCount ?? 300)));
+  const startPage = Math.max(1, Math.floor(options.startPage ?? 1));
+  const discIndex = DISCIPLINE_ORDER.indexOf(discipline);
+  const isDoubles = EXTRANET_RANKING_CATEGORIES[discipline].doubles;
+  const candidateKeys =
+    options.pageKey && options.pageKey >= 10
+      ? [options.pageKey, 100, 50, 25].filter((v, idx, arr) => arr.indexOf(v) === idx)
+      : [100, 50, 25];
+
+  let firstPage: ExtranetRankingsPageResult | null = null;
+  let activePageKey = candidateKeys[0];
+  let activeCatId = getResolvedRaceCatId(discipline);
+  let receivedEmpty200: ExtranetRankingsPageResult | null = null;
+
+  const tryCatId = async (
+    catId: number,
+    pageKey: number,
+  ): Promise<{ catId: number; pageKey: number; res: ExtranetRankingsPageResult | null }> => {
+    try {
+      const res = await fetchExtranetRankingsPage(discipline, {
+        rankId: EXTRANET_RACE_RANK_ID,
+        catId,
+        page: startPage,
+        pageKey,
+        signal: options.signal,
+      });
+      return { catId, pageKey, res };
+    } catch {
+      return { catId, pageKey, res: null };
+    }
+  };
+
+  // Step 1: If we already resolved a valid catId for rankId=9, query it directly (trying pageKeys)
+  if (resolvedRaceCatIds[discipline]) {
+    for (const candidateKey of candidateKeys) {
+      if (options.signal?.aborted) return null;
+      const attempt = await tryCatId(resolvedRaceCatIds[discipline]!, candidateKey);
+      if (!attempt.res) continue;
+      if (attempt.res.entries.length > 0 && matchesRaceDisciplineFormat(attempt.res.entries, isDoubles)) {
+        firstPage = attempt.res;
+        activePageKey = candidateKey;
+        activeCatId = attempt.catId;
+        break;
+      }
+      receivedEmpty200 = attempt.res;
+    }
+  }
+
+  // Step 2: Primary parallel probe of official rankId=9 catId (`47..51`) AND global catId (`6..10`)
+  if (!firstPage && !options.signal?.aborted) {
+    const primaryCatIds = [
+      EXTRANET_RACE_CATEGORIES[discipline].catId, // 47..51
+      EXTRANET_RANKING_CATEGORIES[discipline].catId, // 6..10
+    ].filter((id, idx, arr) => arr.indexOf(id) === idx);
+
+    for (const candidateKey of [candidateKeys[0], 25].filter((v, idx, arr) => arr.indexOf(v) === idx)) {
+      if (options.signal?.aborted) return null;
+      const probeResults = await Promise.all(primaryCatIds.map((cid) => tryCatId(cid, candidateKey)));
+      for (const item of probeResults) {
+        if (!item.res) continue;
+        if (item.res.entries.length > 0 && matchesRaceDisciplineFormat(item.res.entries, isDoubles)) {
+          firstPage = item.res;
+          activePageKey = item.pageKey;
+          activeCatId = item.catId;
+          cacheRaceCatIdBlockFromMatch(discipline, item.catId);
+          break;
+        }
+        receivedEmpty200 = item.res;
+      }
+      if (firstPage) break;
+    }
+  }
+
+  // Step 3: Secondary discovery via Extranet category metadata + alternative BWF category blocks
+  if (!firstPage && receivedEmpty200 && !options.signal?.aborted) {
+    const discovered = await discoverRaceCategoriesFromExtranet(options.signal);
+    const secondaryCatIds: number[] = [];
+    if (discovered[discipline]) {
+      secondaryCatIds.push(discovered[discipline]!);
+    }
+    for (const base of [57, 21, 26, 31, 36, 41, 52, 62, 71]) {
+      const cid = base + Math.max(0, discIndex);
+      if (
+        cid !== EXTRANET_RACE_CATEGORIES[discipline].catId &&
+        cid !== EXTRANET_RANKING_CATEGORIES[discipline].catId &&
+        !secondaryCatIds.includes(cid)
+      ) {
+        secondaryCatIds.push(cid);
+      }
+    }
+
+    const probeResults = await Promise.all(secondaryCatIds.map((cid) => tryCatId(cid, 25)));
+    for (const item of probeResults) {
+      if (!item.res) continue;
+      if (item.res.entries.length > 0 && matchesRaceDisciplineFormat(item.res.entries, isDoubles)) {
+        firstPage = item.res;
+        activePageKey = item.pageKey;
+        activeCatId = item.catId;
+        if (Object.keys(discovered).length >= 5) {
+          for (const d of DISCIPLINE_ORDER) {
+            if (discovered[d]) resolvedRaceCatIds[d] = discovered[d];
+          }
+        } else {
+          cacheRaceCatIdBlockFromMatch(discipline, item.catId);
+        }
+        break;
+      }
+    }
+  }
+
+  if (!firstPage) {
+    if (receivedEmpty200) {
+      lastExtranetFetchError = null;
+      return {
+        discipline,
+        rankingType: 'race',
+        seasonYear: WORLD_TOUR_RACE_SEASON_YEAR,
+        seasonStatus: 'awaiting_season',
+        latestPublishedDate: receivedEmpty200.asOfDate,
+        totalCount: 0,
+        weekLabel: `Race to BWF World Tour Finals ${WORLD_TOUR_RACE_SEASON_YEAR}`,
+        asOfDate: null,
+        fetchedAt: new Date().toISOString(),
+        mode: 'replace',
+        pageKey: activePageKey,
+        lastPage: 1,
+        nextPage: null,
+        entries: [],
+      };
+    }
+    return null;
+  }
+
+  const effectivePerPage = Math.max(firstPage.entries.length, 1);
+  const desiredPages = Math.ceil(targetCount / effectivePerPage);
+  const maxPagesCap = effectivePerPage >= 50 ? 20 : 40;
+  const lastTargetPage = Math.min(
+    firstPage.lastPage,
+    startPage + Math.min(desiredPages, maxPagesCap) - 1,
+  );
+
+  const byKey = new Map<string, ExtranetRankingEntry>();
+  const addEntry = (e: ExtranetRankingEntry) => {
+    const key = `${e.rank}:${e.name.toLowerCase()}`;
+    if (!byKey.has(key)) byKey.set(key, e);
+  };
+  for (const e of firstPage.entries) addEntry(e);
+
+  const remainingPages: number[] = [];
+  for (let p = startPage + 1; p <= lastTargetPage; p++) {
+    remainingPages.push(p);
+  }
+
+  let reachedEnd = firstPage.entries.length < activePageKey && startPage >= firstPage.lastPage;
+  let lastFetchedPage = startPage;
+
+  for (let i = 0; i < remainingPages.length; i += 4) {
+    if (options.signal?.aborted) break;
+    const batch = remainingPages.slice(i, i + 4);
+    const results = await Promise.all(
+      batch.map((p) =>
+        fetchExtranetRankingsPage(discipline, {
+          rankId: EXTRANET_RACE_RANK_ID,
+          catId: activeCatId,
+          page: p,
+          pageKey: activePageKey,
+          signal: options.signal,
+        }).catch(() => null),
+      ),
+    );
+    let addedAny = false;
+    let reachedShortPage = false;
+    for (let idx = 0; idx < results.length; idx++) {
+      const pageRes = results[idx];
+      if (!pageRes) continue;
+      if (pageRes.entries.length === 0) {
+        reachedShortPage = true;
+        continue;
+      }
+      lastFetchedPage = Math.max(lastFetchedPage, batch[idx]);
+      if (pageRes.entries.length < effectivePerPage) {
+        reachedShortPage = true;
+      }
+      for (const e of pageRes.entries) {
+        addEntry(e);
+        addedAny = true;
+      }
+    }
+    if (!addedAny || reachedShortPage) {
+      reachedEnd = true;
+      break;
+    }
+  }
+
+  const entries = Array.from(byKey.values()).sort((a, b) => a.rank - b.rank);
+  const nextPage =
+    !reachedEnd && lastFetchedPage < firstPage.lastPage ? lastFetchedPage + 1 : null;
+
+  return {
+    discipline,
+    rankingType: 'race',
+    seasonYear: WORLD_TOUR_RACE_SEASON_YEAR,
+    seasonStatus: detectRaceSeasonStatus({ entriesCount: entries.length }),
+    latestPublishedDate: firstPage.asOfDate,
+    totalCount: Math.max(firstPage.totalCount, entries.length),
+    weekLabel:
+      firstPage.weekLabel ||
+      `Race to BWF World Tour Finals ${WORLD_TOUR_RACE_SEASON_YEAR}`,
     asOfDate: firstPage.asOfDate,
     fetchedAt: new Date().toISOString(),
     mode: startPage === 1 ? 'replace' : 'merge',
@@ -2206,6 +2629,7 @@ export async function fetchExtranetRankingBreakdown(
   discipline: ExtranetDisciplineCode,
   rawPlayerData: UnknownRecord,
   options: {
+    rankId?: number;
     name?: string;
     officialPoints?: number;
     tournamentsCount?: number | null;
@@ -2215,9 +2639,16 @@ export async function fetchExtranetRankingBreakdown(
   const cat = EXTRANET_RANKING_CATEGORIES[discipline];
   if (!cat) return null;
 
+  const rankId =
+    typeof options.rankId === 'number' && Number.isFinite(options.rankId) && options.rankId > 0
+      ? Math.floor(options.rankId)
+      : EXTRANET_WORLD_RANK_ID;
+  const effectiveCatId =
+    rankId === EXTRANET_RACE_RANK_ID ? getResolvedRaceCatId(discipline) : cat.catId;
+
   const params = new URLSearchParams({
-    rankId: '2',
-    catId: String(cat.catId),
+    rankId: String(rankId),
+    catId: String(effectiveCatId),
     playerData: JSON.stringify(rawPlayerData),
   });
 

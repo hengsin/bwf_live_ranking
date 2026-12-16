@@ -114,6 +114,7 @@ export interface CountryFacet {
 export interface RankingSummary {
   leader: RankedEntry | null;
   runnerUp: RankedEntry | null;
+  eighth?: RankedEntry | null;
   tenth: RankedEntry | null;
   biggestClimber: RankedEntry | null;
   mostTitlesLeader: RankedEntry | null;
@@ -121,6 +122,12 @@ export interface RankingSummary {
   totalRankedCount: number;
   qualifiedCount: number;
   careerHighCount: number;
+}
+
+export interface RaceMeta {
+  seasonYear: number;
+  seasonStatus: 'active' | 'awaiting_season';
+  latestPublishedDate: string | null;
 }
 
 export interface LiveMeta {
@@ -165,6 +172,7 @@ export interface RankingsResponse {
   availableCountries: CountryFacet[];
   topEntries: RankedEntry[];
   liveMeta?: LiveMeta;
+  raceMeta?: RaceMeta;
   extranetSyncStatus?: ExtranetRankingsSyncStatus;
   sources: GroundingSource[];
 }

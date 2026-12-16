@@ -21,6 +21,7 @@ import type {
   DisciplineCode,
   GroundingSource,
   PreviousWeekResult,
+  RaceMeta,
   RankedEntry,
   RankingMode,
   SortDirection,
@@ -41,6 +42,7 @@ interface RankingsTableProps {
   leaderPoints: number;
   sources: GroundingSource[];
   availableCountries: CountryFacet[];
+  raceMeta?: RaceMeta;
   page: number;
   pageSize: number;
   totalCount: number;
@@ -111,6 +113,7 @@ export function RankingsTable({
   leaderPoints,
   sources,
   availableCountries,
+  raceMeta,
   page,
   pageSize,
   totalCount,
@@ -214,7 +217,16 @@ export function RankingsTable({
     s.uri.includes('bwfbadminton.com/rankings'),
   );
   const officialHref =
-    safeExternalHref(officialSource?.uri) ?? 'https://bwfbadminton.com/rankings/?id=2';
+    safeExternalHref(officialSource?.uri) ??
+    (mode === 'race'
+      ? 'https://bwfbadminton.com/rankings/?id=9'
+      : 'https://bwfbadminton.com/rankings/?id=2');
+  const isRaceAwaitingSeason =
+    mode === 'race' &&
+    raceMeta?.seasonStatus === 'awaiting_season' &&
+    entries.length === 0 &&
+    !hasActiveFilters;
+  const raceSeasonYear = raceMeta?.seasonYear ?? 2027;
 
   const renderPreviousWeekCell = (pw: PreviousWeekResult | null | undefined) => {
     if (!pw) {
@@ -425,15 +437,10 @@ export function RankingsTable({
               className="w-[114px] shrink-0 h-10 px-2 text-label font-medium bg-[var(--surface-panel)] border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]"
             >
               <option value="rank">{t('table.sort.rank')}</option>
-              {(mode === 'live' || mode === 'world') && (
-                <option value="rankChange">{t('table.sort.move')}</option>
-              )}
-              {(mode === 'live' || mode === 'world') && (
-                <option value="points">{t('table.sort.points')}</option>
-              )}
+              <option value="rankChange">{t('table.sort.move')}</option>
+              <option value="points">{t('table.sort.points')}</option>
               {mode === 'live' && <option value="earnedThisWeek">{t('table.sort.week')}</option>}
               {mode === 'world' && <option value="pointsDelta">{t('table.sort.delta')}</option>}
-              {mode === 'race' && <option value="seasonTitles">{t('table.sort.titles')}</option>}
               <option value="name">{t('table.sort.name')}</option>
             </select>
           </div>
@@ -624,14 +631,28 @@ export function RankingsTable({
               </div>
             ))
           ) : entries.length === 0 ? (
-            <div className="px-5 py-12 text-center">
+            <div className="px-5 py-12 text-center max-w-md mx-auto">
               <p className="text-body font-semibold text-[var(--text-primary)]">
-                {t('table.emptyTitle')}
+                {isRaceAwaitingSeason
+                  ? t('table.raceAwaitingTitle', { year: raceSeasonYear })
+                  : t('table.emptyTitle')}
               </p>
-              <p className="mt-1 text-label text-[var(--text-muted)]">
-                {t('table.emptySubtitle')}
+              <p className="mt-1.5 text-label text-[var(--text-muted)] leading-relaxed">
+                {isRaceAwaitingSeason
+                  ? t('table.raceAwaitingSubtitle', { year: raceSeasonYear })
+                  : t('table.emptySubtitle')}
               </p>
-              {hasActiveFilters && (
+              {isRaceAwaitingSeason ? (
+                <a
+                  href={officialHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-4 inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] active:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
+                >
+                  <span>{t('table.bwfOfficialRaceLink')}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </a>
+              ) : hasActiveFilters ? (
                 <button
                   type="button"
                   onClick={onClearFilters}
@@ -639,7 +660,7 @@ export function RankingsTable({
                 >
                   {t('table.clearFilters')}
                 </button>
-              )}
+              ) : null}
             </div>
           ) : (
             entries.map((entry) => {
@@ -746,14 +767,11 @@ export function RankingsTable({
                         </>
                       )}
 
-                      {mode === 'race' && (
+                      {mode === 'race' && typeof entry.tournamentsCount === 'number' && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
-                            {t('table.raceFinalsSemis', {
-                              finals: entry.seasonFinals,
-                              semis: entry.seasonSemis,
-                            })}
+                            {t('table.raceEventsPlayed', { count: entry.tournamentsCount })}
                           </span>
                         </>
                       )}
@@ -839,13 +857,19 @@ export function RankingsTable({
                       {mode === 'race' ? (
                         <>
                           <div className="text-body font-bold text-[var(--text-primary)] leading-tight">
-                            {entry.seasonTitles}
+                            {formatPoints(entry.points)}
                           </div>
-                          <div className="text-compact text-[var(--text-muted)] leading-tight">
-                            {entry.seasonTitles === 1
-                              ? t('table.titleSingular')
-                              : t('table.titlePlural')}
-                          </div>
+                          {entry.rankChange !== 0 && (
+                            <div
+                              className={`text-compact font-semibold leading-tight ${
+                                entry.rankChange > 0
+                                  ? 'text-[var(--status-up)]'
+                                  : 'text-[var(--status-down)]'
+                              }`}
+                            >
+                              {entry.rankChange > 0 ? `+${entry.rankChange}` : entry.rankChange}
+                            </div>
+                          )}
                         </>
                       ) : (
                         <>
@@ -1085,22 +1109,22 @@ export function RankingsTable({
                   </>
                 ) : (
                   <>
-                    <th scope="col" aria-sort={getAriaSort('seasonTitles')} className="py-3 px-3 text-right w-28">
+                    <th scope="col" aria-sort={getAriaSort('points')} className="py-3 px-3 text-right min-w-[145px]">
                       <button
                         type="button"
                         aria-description={t('table.sortableAria')}
-                        onClick={() => onChangeSort('seasonTitles')}
+                        onClick={() => onChangeSort('points')}
                         className="inline-flex items-center justify-end gap-1 min-h-[24px] hover:text-[var(--text-primary)] ml-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] rounded"
                       >
-                        <span>{t('table.col.titles2026')}</span>
-                        {renderSortIcon('seasonTitles')}
+                        <span>{t('table.col.racePoints')}</span>
+                        {renderSortIcon('points')}
                       </button>
                     </th>
                     <th scope="col" className="py-3 px-3 text-right w-24 hidden md:table-cell whitespace-nowrap">
-                      {t('table.col.finals')}
+                      {t('table.col.tournaments')}
                     </th>
-                    <th scope="col" className="py-3 px-3 text-right w-24 hidden lg:table-cell whitespace-nowrap">
-                      {t('table.col.semis')}
+                    <th scope="col" className="py-3 px-3 text-right w-28 hidden lg:table-cell whitespace-nowrap">
+                      {t('table.col.gapToLeader')}
                     </th>
                   </>
                 )}
@@ -1185,21 +1209,37 @@ export function RankingsTable({
                     colSpan={mode === 'live' ? 11 : mode === 'world' ? 9 : 8}
                     className="px-6 py-14 text-center"
                   >
-                    <p className="text-body font-semibold text-[var(--text-primary)]">
-                      {t('table.emptyTitle')}
-                    </p>
-                    <p className="mt-1 text-label text-[var(--text-muted)]">
-                      {t('table.emptySubtitle')}
-                    </p>
-                    {hasActiveFilters && (
-                      <button
-                        type="button"
-                        onClick={onClearFilters}
-                        className="mt-4 px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
-                      >
-                        {t('table.clearFilters')}
-                      </button>
-                    )}
+                    <div className="max-w-lg mx-auto">
+                      <p className="text-body font-semibold text-[var(--text-primary)]">
+                        {isRaceAwaitingSeason
+                          ? t('table.raceAwaitingTitle', { year: raceSeasonYear })
+                          : t('table.emptyTitle')}
+                      </p>
+                      <p className="mt-1.5 text-label text-[var(--text-muted)] leading-relaxed">
+                        {isRaceAwaitingSeason
+                          ? t('table.raceAwaitingSubtitle', { year: raceSeasonYear })
+                          : t('table.emptySubtitle')}
+                      </p>
+                      {isRaceAwaitingSeason ? (
+                        <a
+                          href={officialHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
+                        >
+                          <span>{t('table.bwfOfficialRaceLink')}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      ) : hasActiveFilters ? (
+                        <button
+                          type="button"
+                          onClick={onClearFilters}
+                          className="mt-4 px-4 py-2 text-label font-semibold text-[var(--accent-court-ink)] bg-[var(--accent-court-soft)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors duration-150"
+                        >
+                          {t('table.clearFilters')}
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -1545,14 +1585,36 @@ export function RankingsTable({
                         </>
                       ) : (
                         <>
-                          <td className="py-3 px-3 text-right font-bold tabular-nums text-[var(--text-primary)]">
-                            {entry.seasonTitles}
+                          {/* Official Race Points + Relative Bar */}
+                          <td className="py-3 px-3 text-right">
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="font-bold tabular-nums text-[var(--text-primary)]">
+                                {formatPoints(entry.points)}
+                              </span>
+                              <div
+                                aria-hidden="true"
+                                className="w-24 h-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden"
+                              >
+                                <div
+                                  className={`h-full rounded-full transition-[width] duration-200 ${
+                                    entry.rank === 1
+                                      ? 'bg-[var(--accent-gold)]'
+                                      : entry.qualified
+                                        ? 'bg-[var(--accent-court)]'
+                                        : 'bg-[var(--border-strong)]'
+                                  }`}
+                                  style={{ width: `${pointShare}%` }}
+                                />
+                              </div>
+                            </div>
                           </td>
+                          {/* Tournaments Played in 2027 Race */}
                           <td className="py-3 px-3 text-right text-label tabular-nums text-[var(--text-secondary)] hidden md:table-cell">
-                            {entry.seasonFinals}
+                            {typeof entry.tournamentsCount === 'number' ? entry.tournamentsCount : '-'}
                           </td>
-                          <td className="py-3 px-3 text-right text-label tabular-nums text-[var(--text-secondary)] hidden lg:table-cell">
-                            {entry.seasonSemis}
+                          {/* Gap to #1 */}
+                          <td className="py-3 px-3 text-right text-label tabular-nums text-[var(--text-muted)] hidden lg:table-cell">
+                            {gapToLeader === 0 ? '-' : `-${formatPoints(gapToLeader)}`}
                           </td>
                         </>
                       )}
@@ -1802,7 +1864,9 @@ export function RankingsTable({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-court)] transition-colors duration-150"
                 >
-                  <span>{t('table.bwfOfficialLink')}</span>
+                  <span>
+                    {mode === 'race' ? t('table.bwfOfficialRaceLink') : t('table.bwfOfficialLink')}
+                  </span>
                   <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                 </a>
               </div>

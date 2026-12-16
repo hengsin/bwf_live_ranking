@@ -34,10 +34,17 @@ import {
   type PlayerTournamentProgress,
 } from '../bwfLiveEngine';
 import {
+  EXTRANET_RACE_RANK_ID,
+  WORLD_TOUR_RACE_SEASON_YEAR,
+  clearResolvedRaceCatIds,
+  detectRaceSeasonStatus,
+  fetchExtranetRaceRankingsForDiscipline,
+  getResolvedRaceCatId,
   parseExtranetRankingBreakdownResponse,
   parseExtranetRankingTableResponse,
 } from '../bwfExtranet';
 import {
+  clearExtranetRaceRankingsCache,
   handleCompare,
   handlePlayerProfile,
   handleRankings,
@@ -1732,6 +1739,251 @@ describe('Strict BWF Extranet official data (no Wikipedia / third-party fallback
     assert.equal(parsedTable.entries[0]?.points, 93405);
   });
 });
+
+describe('Official BWF World Tour Race to Finals 2027 (strictly BWF Extranet rankId=9)', () => {
+  it('detectRaceSeasonStatus keeps non-empty official BWF rankId=9 tables active even in Dec 2026 and marks 0-entry tables awaiting_season', () => {
+    assert.equal(WORLD_TOUR_RACE_SEASON_YEAR, 2027);
+    assert.equal(EXTRANET_RACE_RANK_ID, 9);
+
+    // Non-empty official BWF rankId=9 table published Dec 15, 2026 (post-2026 Finals cutoff) MUST stay active
+    assert.equal(
+      detectRaceSeasonStatus({
+        entriesCount: 100,
+        asOfDate: '2026-12-15',
+        weekLabel: 'HSBC Race to Finals · 15 Dec 2026',
+        targetYear: 2027,
+        now: new Date('2026-12-16T12:00:00Z'),
+      }),
+      'active',
+    );
+
+    // Genuine 0-entry table -> awaiting_season
+    assert.equal(
+      detectRaceSeasonStatus({
+        entriesCount: 0,
+        asOfDate: '2026-12-15',
+        targetYear: 2027,
+        now: new Date('2026-12-16T12:00:00Z'),
+      }),
+      'awaiting_season',
+    );
+  });
+
+  it('auto-discovers official BWF rankId=9 catId (47..51 or 6..10) and preserves Dec 15 2026 published 2027 Race entries', async () => {
+    clearResolvedRaceCatIds();
+    const originalFetch = globalThis.fetch;
+
+    // Case 1: BWF Extranet serves rankId=9 MS on catId=47 (empty on catId=6) with asOfDate=2026-12-15
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const rankId = url.searchParams.get('rankId');
+      const catId = url.searchParams.get('catId');
+      if (rankId === '9' && catId === '47') {
+        return new Response(
+          JSON.stringify({
+            publication: { date: '2026-12-15', name: 'HSBC BWF World Tour Rankings · 15 Dec 2026' },
+            results: {
+              data: [
+                { rank: 1, rank_previous: 1, player1_name: 'Kiran GEORGE', country_code: 'IND', points: 5500, tournaments: 1 },
+                { rank: 2, rank_previous: 4, player1_name: 'Rithvik Sanjeevi SATISH KUMAR', country_code: 'IND', points: 4680, tournaments: 1 },
+              ],
+              total: 2,
+              last_page: 1,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ results: { data: [], total: 0, last_page: 1 } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const res47 = await fetchExtranetRaceRankingsForDiscipline('MS', { targetCount: 100 });
+      assert.ok(res47);
+      assert.equal(res47.seasonStatus, 'active');
+      assert.equal(res47.asOfDate, '2026-12-15');
+      assert.equal(res47.entries.length, 2);
+      assert.equal(res47.entries[0].points, 5500);
+      assert.equal(getResolvedRaceCatId('MS'), 47);
+      assert.equal(getResolvedRaceCatId('WS'), 48);
+
+      // Case 2: BWF Extranet serves rankId=9 MS on catId=6 (empty on catId=47)
+      clearResolvedRaceCatIds();
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        const rankId = url.searchParams.get('rankId');
+        const catId = url.searchParams.get('catId');
+        if (rankId === '9' && catId === '6') {
+          return new Response(
+            JSON.stringify({
+              publication: { date: '2026-12-15', name: 'HSBC BWF World Tour Rankings · 15 Dec 2026' },
+              results: {
+                data: [
+                  { rank: 1, rank_previous: 2, player1_name: 'Anders ANTONSEN', country_code: 'DEN', points: 11000, tournaments: 2 },
+                ],
+                total: 1,
+                last_page: 1,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ results: { data: [], total: 0, last_page: 1 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }) as typeof fetch;
+
+      const res6 = await fetchExtranetRaceRankingsForDiscipline('MS', { targetCount: 100 });
+      assert.ok(res6);
+      assert.equal(res6.seasonStatus, 'active');
+      assert.equal(res6.entries.length, 1);
+      assert.equal(res6.entries[0].points, 11000);
+      assert.equal(getResolvedRaceCatId('MS'), 6);
+      assert.equal(getResolvedRaceCatId('XD'), 10);
+    } finally {
+      clearResolvedRaceCatIds();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('fails closed with HTTP 503 BWF_EXTRANET_UNAVAILABLE for mode=race when official BWF Extranet is unavailable (never Wikipedia 2026)', async () => {
+    clearExtranetRaceRankingsCache('XD');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Simulated BWF Extranet 403 / offline');
+    }) as typeof fetch;
+
+    try {
+      const raceRes = await handleRankings({ discipline: 'XD', mode: 'race', page: 1, pageSize: 25 });
+      assert.equal(raceRes.status, 503);
+      assert.equal((raceRes.data as Record<string, unknown>).code, 'BWF_EXTRANET_UNAVAILABLE');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('serves official 2027 pre-season state (0 entries, awaiting_season) when BWF Extranet has not opened 2027 Race yet', async () => {
+    clearExtranetRaceRankingsCache('MS');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Offline test — must use synced Extranet Race cache only');
+    }) as typeof fetch;
+
+    try {
+      const ingest = ingestExtranetRankingsPayload({
+        discipline: 'MS',
+        rankingType: 'race',
+        mode: 'replace',
+        seasonYear: 2027,
+        seasonStatus: 'awaiting_season',
+        latestPublishedDate: '2026-12-15',
+        totalCount: 0,
+        asOfDate: '2026-12-15',
+        weekLabel: 'Race to BWF World Tour Finals 2027 · Awaiting 2027 Season',
+        entries: [],
+      });
+      assert.equal(ingest.accepted, true);
+      assert.equal(ingest.rankingType, 'race');
+
+      const raceRes = await handleRankings({ discipline: 'MS', mode: 'race', page: 1, pageSize: 25 });
+      assert.equal(raceRes.status, 200);
+      const body = raceRes.data as {
+        entries: unknown[];
+        totalCount: number;
+        weekLabel: string;
+        raceMeta?: { seasonYear: number; seasonStatus: string; latestPublishedDate: string | null };
+        sources: Array<{ title: string; uri: string }>;
+      };
+      assert.equal(body.entries.length, 0);
+      assert.equal(body.totalCount, 0);
+      assert.match(body.weekLabel, /2027/);
+      assert.equal(body.raceMeta?.seasonYear, 2027);
+      assert.equal(body.raceMeta?.seasonStatus, 'awaiting_season');
+      assert.equal(body.raceMeta?.latestPublishedDate, '2026-12-15');
+      assert.equal(
+        body.sources.some((s) => /wikipedia|badmintonpeople|badonavi/i.test(`${s.title} ${s.uri}`)),
+        false,
+      );
+      assert.ok(body.sources.some((s) => s.uri.includes('bwfbadminton.com/rankings/?id=9')));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('serves active 2027 official BWF Race standings and enforces Top 8 qualification with max 2 per Member Association', async () => {
+    clearExtranetRaceRankingsCache('WS');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Offline test — must use synced Extranet Race cache only');
+    }) as typeof fetch;
+
+    try {
+      const sample2027Entries = [
+        { rank: 1, previousRank: 1, rankChange: 0, name: 'AN Se Young', countryCode: 'KOR', points: 13500, tournamentsCount: 1 },
+        { rank: 2, previousRank: 3, rankChange: 1, name: 'WANG Zhi Yi', countryCode: 'CHN', points: 11500, tournamentsCount: 1 },
+        { rank: 3, previousRank: 2, rankChange: -1, name: 'HAN Yue', countryCode: 'CHN', points: 9500, tournamentsCount: 1 },
+        { rank: 4, previousRank: 4, rankChange: 0, name: 'CHEN Yu Fei', countryCode: 'CHN', points: 9200, tournamentsCount: 1 }, // 3rd CHN -> ineligible under max-2 rule
+        { rank: 5, previousRank: 6, rankChange: 1, name: 'Akane YAMAGUCHI', countryCode: 'JPN', points: 7400, tournamentsCount: 1 },
+        { rank: 6, previousRank: 5, rankChange: -1, name: 'Gregoria Mariska TUNJUNG', countryCode: 'INA', points: 7200, tournamentsCount: 1 },
+        { rank: 7, previousRank: 8, rankChange: 1, name: 'Pornpawee CHOCHUWONG', countryCode: 'THA', points: 7000, tournamentsCount: 1 },
+        { rank: 8, previousRank: 7, rankChange: -1, name: 'Tomoka MIYAZAKI', countryCode: 'JPN', points: 6800, tournamentsCount: 1 },
+        { rank: 9, previousRank: 10, rankChange: 1, name: 'Supanida KATETHONG', countryCode: 'THA', points: 6600, tournamentsCount: 1 }, // Qualified as #8 seed!
+        { rank: 10, previousRank: 9, rankChange: -1, name: 'Pusarla V. SINDHU', countryCode: 'IND', points: 5400, tournamentsCount: 1 },
+      ];
+
+      const ingest = ingestExtranetRankingsPayload({
+        discipline: 'WS',
+        rankingType: 'race',
+        mode: 'replace',
+        seasonYear: 2027,
+        seasonStatus: 'active',
+        latestPublishedDate: '2027-01-19',
+        totalCount: sample2027Entries.length,
+        asOfDate: '2027-01-19',
+        weekLabel: 'HSBC Race to Finals · 19 Jan 2027',
+        entries: sample2027Entries,
+      });
+      assert.equal(ingest.accepted, true);
+      assert.equal(ingest.rankingType, 'race');
+
+      const raceRes = await handleRankings({ discipline: 'WS', mode: 'race', page: 1, pageSize: 25 });
+      assert.equal(raceRes.status, 200);
+      const body = raceRes.data as {
+        entries: Array<{ name: string; countryCode: string; points: number; qualified?: boolean; rank: number }>;
+        summary: { leader?: { name: string; points: number } | null; eighth?: { name: string; points: number } | null; qualifiedCount: number };
+        raceMeta?: { seasonYear: number; seasonStatus: string; latestPublishedDate: string | null };
+        sources: Array<{ title: string; uri: string }>;
+      };
+
+      assert.equal(body.raceMeta?.seasonYear, 2027);
+      assert.equal(body.raceMeta?.seasonStatus, 'active');
+      assert.equal(body.entries.length, 10);
+      assert.equal(body.summary.leader?.points, 13500);
+      assert.equal(body.summary.qualifiedCount, 8);
+
+      // 3rd CHN player (rank 4) MUST NOT be Finals-qualified; rank 9 (THA) fills the 8th Finals slot
+      const thirdChn = body.entries.find((e) => e.rank === 4);
+      const ninthEntry = body.entries.find((e) => e.rank === 9);
+      const tenthEntry = body.entries.find((e) => e.rank === 10);
+      assert.equal(thirdChn?.qualified, false);
+      assert.equal(ninthEntry?.qualified, true);
+      assert.equal(tenthEntry?.qualified, false);
+      assert.equal(body.summary.eighth?.points, 6600);
+
+      assert.equal(
+        body.sources.some((s) => /wikipedia|badmintonpeople|badonavi/i.test(`${s.title} ${s.uri}`)),
+        false,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 
 
 
