@@ -18,6 +18,7 @@ import {
   getOfficialRankingsAsOfDate,
   ingestExtranetPlayerBreakdown,
   ingestExtranetSyncPayload,
+  isOfficialPublicationForCurrentWeek,
   loadLiveWeekDataset,
   matchAllPlayerRecords,
   matchPlayerRecord,
@@ -1896,7 +1897,13 @@ function buildExtraPriorTournaments(
   return out;
 }
 
-function attachPublishedPreviousWeekResult(pool: RankedEntry[]): RankedEntry[] {
+function attachPublishedPreviousWeekResult(
+  pool: RankedEntry[],
+  includePublishedLastWeek = true,
+): RankedEntry[] {
+  if (!includePublishedLastWeek) {
+    return pool.map((entry) => ({ ...entry, previousWeekResult: null }));
+  }
   return pool.map((entry) => {
     if (entry.rankChange === 0 && entry.pointsDelta === 0) {
       return { ...entry, previousWeekResult: null };
@@ -2107,8 +2114,18 @@ export function handleRankings(
             : new Map<string, PlayerFloorResult>();
 
         // 1. Preserve BWF's exact published Official Rankings baseline without folding unpublished
-        //    tournaments into Official Points.
-        const officialBaselinePool = attachPublishedPreviousWeekResult(basePool);
+        //    tournaments into Official Points. Only populate the "Last week" column when the
+        //    official BWF list belongs to the current calendar week (never show 2-week-old deltas).
+        const effectiveLiveAsOfDate =
+          detectedReleaseDate ?? extranetRankings?.asOfDate ?? getOfficialRankingsAsOfDate();
+        const includePublishedLastWeekLive = isOfficialPublicationForCurrentWeek({
+          window: liveWeek.window,
+          officialAsOfDate: effectiveLiveAsOfDate,
+        });
+        const officialBaselinePool = attachPublishedPreviousWeekResult(
+          basePool,
+          includePublishedLastWeekLive,
+        );
 
         // 2. Apply BWF Section 5.3.3.1 live points projection for all unpublished tournaments
         //    in the active pending week (including completed weekend finals awaiting Tuesday publication).
@@ -2487,9 +2504,32 @@ export function handleRankings(
           extranetEntries.length >= Math.min(extranetRankings.totalCount, 3000) - 25,
       );
 
+      const worldWindowBeforeDetect = getCurrentTournamentWeekWindow();
+      const detectedWorldReleaseDate = detectOfficialReleaseFromExtranet({
+        window: worldWindowBeforeDetect,
+        extranetAsOfDate: extranetRankings?.asOfDate ?? null,
+        extranetEntries,
+        bpAsOfDate: wikiMap[discipline]?.asOfDate ?? null,
+        bpEntries: wikiEntries,
+      });
+      if (detectedWorldReleaseDate) {
+        setOfficialRankingsAsOfDate(detectedWorldReleaseDate);
+      }
+      const worldWindow = getCurrentTournamentWeekWindow();
+      const effectiveWorldAsOfDate =
+        detectedWorldReleaseDate ?? extranetRankings?.asOfDate ?? getOfficialRankingsAsOfDate();
+      const includePublishedLastWeekWorld = isOfficialPublicationForCurrentWeek({
+        window: worldWindow,
+        officialAsOfDate: effectiveWorldAsOfDate,
+      });
+
       // Official World Rankings always reflect BWF's exact published list without folding in
-      // unpublished tournament projections.
-      const primaryTopList = attachPublishedPreviousWeekResult(rawPrimaryTopList);
+      // unpublished tournament projections. Only populate "Last week" when BWF has published
+      // this calendar week's ranking update (avoiding 2-week-old movement on Mon/Tue pre-release).
+      const primaryTopList = attachPublishedPreviousWeekResult(
+        rawPrimaryTopList,
+        includePublishedLastWeekWorld,
+      );
 
       const bucket0: BadonaviBucket = {
         discipline,
@@ -2631,19 +2671,8 @@ export function handleRankings(
           ) !== null,
       }));
 
-      const detectedWorldReleaseDate = detectOfficialReleaseFromExtranet({
-        window: getCurrentTournamentWeekWindow(),
-        extranetAsOfDate: extranetRankings?.asOfDate ?? null,
-        extranetEntries,
-        bpAsOfDate: wikiMap[discipline]?.asOfDate ?? null,
-        bpEntries: wikiEntries,
-      });
-      if (detectedWorldReleaseDate) {
-        setOfficialRankingsAsOfDate(detectedWorldReleaseDate);
-      }
       const fallbackExtranetTuesdayIso = (() => {
-        const win = getCurrentTournamentWeekWindow();
-        const monday = new Date(`${win.weekStart}T12:00:00Z`);
+        const monday = new Date(`${worldWindow.weekStart}T12:00:00Z`);
         if (Number.isNaN(monday.getTime())) return new Date().toISOString().slice(0, 10);
         monday.setUTCDate(monday.getUTCDate() + 1);
         return monday.toISOString().slice(0, 10);

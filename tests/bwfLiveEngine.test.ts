@@ -24,6 +24,7 @@ import {
   isBwf2027RulesEffective,
   getExtranetPlayerFloor,
   ingestExtranetPlayerBreakdown,
+  isOfficialPublicationForCurrentWeek,
   isPriorTournamentExpiringThisWeek,
   isProgressAlreadyInOfficialFloor,
   setOfficialRankingsAsOfDate,
@@ -1978,6 +1979,164 @@ describe('Official BWF World Tour Race to Finals 2027 (strictly BWF Extranet ran
         body.sources.some((s) => /wikipedia|badmintonpeople|badonavi/i.test(`${s.title} ${s.uri}`)),
         false,
       );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('does not treat a prior-week official BWF publication as "Last week" movement (Mon/Tue pre-release or skipped publication week)', () => {
+    // Mon Dec 21, 2026: Week 51 (Dec 14–20) is "Last week" awaiting Tue Dec 22 release.
+    // Official list from Tue Dec 15 reflects Week 50 (the week BEFORE last) -> MUST return false.
+    const monWithPriorAsOf = getCurrentTournamentWeekWindow(
+      new Date('2026-12-21T06:30:00Z'),
+      '2026-12-15',
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: monWithPriorAsOf,
+        officialAsOfDate: '2026-12-15',
+      }),
+      false,
+    );
+
+    // Mon Dec 21, 2026 when Extranet omits publication.date (asOfDate = null) -> still false
+    const monWithNullAsOf = getCurrentTournamentWeekWindow(
+      new Date('2026-12-21T06:30:00Z'),
+      null,
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: monWithNullAsOf,
+        officialAsOfDate: null,
+      }),
+      false,
+    );
+
+    // Tue Dec 22, 2026 06:00 UTC before BWF publishes -> false
+    const tuePreRelease = getCurrentTournamentWeekWindow(
+      new Date('2026-12-22T06:00:00Z'),
+      '2026-12-15',
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: tuePreRelease,
+        officialAsOfDate: '2026-12-15',
+      }),
+      false,
+    );
+
+    // Tue Dec 22, 2026 AFTER BWF publishes 2026-12-22 official list -> true (now genuinely Last week!)
+    const tuePostRelease = getCurrentTournamentWeekWindow(
+      new Date('2026-12-22T10:00:00Z'),
+      '2026-12-22',
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: tuePostRelease,
+        officialAsOfDate: '2026-12-22',
+      }),
+      true,
+    );
+
+    // Wed Dec 23, 2026 if BWF skipped/delayed Tue Dec 22 release (still on 2026-12-15) -> false
+    const wedSkippedWeek = getCurrentTournamentWeekWindow(
+      new Date('2026-12-23T12:00:00Z'),
+      '2026-12-15',
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: wedSkippedWeek,
+        officialAsOfDate: '2026-12-15',
+      }),
+      false,
+    );
+
+    // Wed Dec 23, 2026 with current-week publication (2026-12-22) -> true
+    const wedCurrentWeek = getCurrentTournamentWeekWindow(
+      new Date('2026-12-23T12:00:00Z'),
+      '2026-12-22',
+    );
+    assert.equal(
+      isOfficialPublicationForCurrentWeek({
+        window: wedCurrentWeek,
+        officialAsOfDate: '2026-12-22',
+      }),
+      true,
+    );
+  });
+
+  it('clears previousWeekResult ("Last week") for WD Zi Yu LOW / Noraqilah MAISARAH when official BWF rankings predate the current calendar week', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('Offline test — use synced Extranet cache only');
+    }) as typeof fetch;
+
+    try {
+      // Build a prior-week Tuesday ISO date (6 days before current calendarWeekStart)
+      const currentWin = getCurrentTournamentWeekWindow();
+      const calMon = new Date(`${currentWin.calendarWeekStart}T12:00:00Z`);
+      calMon.setUTCDate(calMon.getUTCDate() - 6);
+      const priorTuesdayIso = calMon.toISOString().slice(0, 10);
+
+      const ingest = ingestExtranetRankingsPayload({
+        discipline: 'WD',
+        rankingType: 'world',
+        mode: 'replace',
+        asOfDate: priorTuesdayIso,
+        weekLabel: `BWF World Rankings · ${priorTuesdayIso}`,
+        totalCount: 2,
+        entries: [
+          {
+            rank: 1,
+            previousRank: 1,
+            rankChange: 0,
+            name: 'LIU Sheng Shu / TAN Ning',
+            countryCode: 'CHN',
+            points: 105000,
+            tournamentsCount: 15,
+          },
+          {
+            rank: 52,
+            previousRank: 55,
+            rankChange: 3, // Week-before-last movement from priorTuesdayIso publication
+            name: 'Zi Yu LOW / Noraqilah MAISARAH',
+            countryCode: 'MAS',
+            points: 31200,
+            tournamentsCount: 11,
+          },
+        ],
+      });
+      assert.equal(ingest.accepted, true);
+
+      const [liveRes, worldRes] = await Promise.all([
+        handleRankings({ discipline: 'WD', mode: 'live', search: 'Zi Yu LOW', page: 1, pageSize: 25 }),
+        handleRankings({ discipline: 'WD', mode: 'world', search: 'Zi Yu LOW', page: 1, pageSize: 25 }),
+      ]);
+
+      assert.equal(liveRes.status, 200);
+      assert.equal(worldRes.status, 200);
+
+      type RankingRow = {
+        name: string;
+        points: number;
+        rankChange: number;
+        previousWeekResult?: { rankChange: number; pointsDelta: number } | null;
+      };
+      const livePair = ((liveRes.data as { entries: RankingRow[] }).entries ?? []).find((e) =>
+        e.name.includes('Zi Yu LOW'),
+      );
+      const worldPair = ((worldRes.data as { entries: RankingRow[] }).entries ?? []).find((e) =>
+        e.name.includes('Zi Yu LOW'),
+      );
+
+      assert.ok(livePair, 'Zi Yu LOW / Noraqilah MAISARAH should appear in Live WD rankings');
+      assert.ok(worldPair, 'Zi Yu LOW / Noraqilah MAISARAH should appear in Official World WD rankings');
+
+      // Neither mode should show the 2-week-old +3 rank change in the "Last week" column
+      assert.equal(livePair.previousWeekResult, null);
+      assert.equal(worldPair.previousWeekResult, null);
+      assert.equal(livePair.points, 31200);
+      assert.equal(worldPair.points, 31200);
     } finally {
       globalThis.fetch = originalFetch;
     }

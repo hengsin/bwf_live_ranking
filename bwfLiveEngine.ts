@@ -628,6 +628,30 @@ export function detectOfficialReleaseFromBreakdownDates(
   return hasPendingWeekTournament ? calendarTuesdayIso : null;
 }
 
+/**
+ * Returns true ONLY when the loaded official BWF World Rankings list was published in the
+ * current calendar week (reflecting the immediately preceding Mon–Sun week's results).
+ *
+ * On Monday (and Tuesday prior to BWF's official release), or during any week where BWF
+ * has not yet published a new list (`officialAsOfDate < calendarWeekStart`), the official
+ * list's `rankChange` / `pointsDelta` reflects the week BEFORE last and must NOT be shown
+ * in the "Last week" column.
+ */
+export function isOfficialPublicationForCurrentWeek(params: {
+  window: Pick<TournamentWeekWindow, 'weekStart' | 'calendarWeekStart' | 'todayIso'>;
+  officialAsOfDate?: string | null;
+}): boolean {
+  const { window, officialAsOfDate } = params;
+  if (window.weekStart < window.calendarWeekStart) {
+    return false;
+  }
+  const asOf = typeof officialAsOfDate === 'string' ? officialAsOfDate.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+    return asOf >= window.calendarWeekStart;
+  }
+  return true;
+}
+
 export function getCurrentTournamentWeekWindow(
   now: Date = new Date(),
   officialAsOfDate?: string | null,
